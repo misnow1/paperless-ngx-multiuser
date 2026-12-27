@@ -33,7 +33,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 ### Tests
 
-The tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. They do not touch a Paperless stack that runs on the same host.
+The tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
 To change the Paperless version, change the tag and the digest in `Dockerfile.test`. Do it together with the production upgrade. Dependabot does not change them.
 

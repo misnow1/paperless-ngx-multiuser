@@ -13,7 +13,7 @@
 # A second run changes nothing. With --dry-run the script prints each call and runs no gh command.
 # A 403 or a 422 on a setting that the GitHub plan does not allow is reported and skipped.
 #
-# Run it again after a change to the languages, because the ruleset names the required checks.
+# Run it again after a change to the required checks, because the ruleset names the required checks.
 # The automerge answer native comes from the Copier answers of the repo.
 
 AUTOMERGE=native
