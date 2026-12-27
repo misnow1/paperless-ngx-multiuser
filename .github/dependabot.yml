@@ -1,0 +1,33 @@
+# Weekly updates. Each ecosystem has one group for patch updates and one for minor updates.
+# A major update gets its own pull request, so a held major does not block the others.
+# Patch updates merge without a person. See the workflow for the automerge answer of this repo.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      github-actions-patch:
+        patterns: ["*"]
+        update-types: [patch]
+      github-actions-minor:
+        patterns: ["*"]
+        update-types: [minor]
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      pre-commit-patch:
+        patterns: ["*"]
+        update-types: [patch]
+      pre-commit-minor:
+        patterns: ["*"]
+        update-types: [minor]
