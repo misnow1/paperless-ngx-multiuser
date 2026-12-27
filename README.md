@@ -35,7 +35,7 @@ Keep `--vcs-ref HEAD` until the template has a tag newer than `v0.1.0`. Without 
 
 ### Python
 
-The template has no Python checks here yet. The length check also covers no files. The first Python code is a copy that must stay unchanged. Add the Python checks in the pull request that adds its tests:
+The template has no Python checks here yet. The length check also covers no files. The first Python code is an unchanged copy, so that later fixes are readable as diffs. Add the Python checks in the pull request that adds its tests:
 
 1. Add `pyproject.toml` and `uv.lock`, with `ruff`, `mypy`, `pytest` and `pytest-cov` in the dev group.
 2. Run `uvx copier update --defaults --vcs-ref HEAD --data 'languages=[python]'`.
