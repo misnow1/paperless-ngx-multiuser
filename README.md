@@ -15,7 +15,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 
 To use the scripts:
 
-- Copy them to `/usr/src/paperless/scripts`. The scripts contain this path.
+- Mount them in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
 - Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
 - Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
 
