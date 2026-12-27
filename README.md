@@ -1,6 +1,18 @@
 # msnow-paperless
 Paperless-ngx scripts and images for my family setup
 
+## Pre-consume scripts
+
+Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pre-consume/](pre-consume/).
+
+| Script | Function |
+|---|---|
+| `pre-consume.sh` | Runs the two scripts below |
+| `removepassword.py` | Decrypts a PDF and copies its PDF attachments to `consume` |
+| `remove-blank-pages.sh` | Removes pages that have little ink |
+
+`remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
+
 ## Development
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](https://docs.astral.sh/uv/). Run `make check` to run all static checks. Run `make hooks` once in each clone to install the pre-commit hooks.
