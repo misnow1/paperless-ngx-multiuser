@@ -50,12 +50,14 @@ When the user is not there, the agent does not take the action. It says in the p
 
 ## GitHub settings
 
-`scripts/github-settings` sets the merge method, the labels, the security settings and the ruleset of the default branch. Run it with `sh scripts/github-settings --dry-run --repo OWNER/NAME` first, and then without `--dry-run`. Run it after the first pull request merges. Run it again after a change to the languages, because the ruleset names the required checks. The script owns the ruleset `default-branch` and replaces its rules on each run. Put your own rules in a ruleset with another name. A change to GitHub settings needs the user.
+`scripts/github-settings` sets the merge method, the labels, the security settings and the ruleset of the default branch. Run it with `sh scripts/github-settings --dry-run --repo OWNER/NAME` first, and then without `--dry-run`. Run it after the first pull request merges. Run it again after a change to the required checks, because the ruleset names the required checks. The script owns the ruleset `default-branch` and replaces its rules on each run. Put your own rules in a ruleset with another name. A change to GitHub settings needs the user.
 
 ## Definition of done
 
 - The change meets the acceptance criteria, or the part of the ticket that the pull request names.
 - `make check` passes **(enforced)**.
+- `make python-test` passes **(enforced)**.
+- The `shellcheck` and `gitleaks` jobs of CI pass **(enforced)**. `make check` includes shellcheck. Run `make gitleaks` for the scan.
 - You ran the real command, or you say in the pull request why you did not.
 - The same pull request updates the docs that describe the change: the README, `docs/`, ADRs, `GLOSSARY.md`, this file, comments and help text.
 - You finish the review. Its result is under Evidence in the pull request.
@@ -92,6 +94,7 @@ Run the STE linter of the skill on each changed Markdown file: `python3 <skill d
 - Test what the caller sees, at the public interfaces. Do not test which internal function ran.
 - Keep tests off the network, the real config and the real data. Use a temporary folder.
 - Do not weaken or delete a test to make a change pass. If the expected behaviour changed, say so in the pull request.
+- `make python-test` runs pytest in Docker with a coverage report and no minimum.
 
 ## Repeatable changes
 
@@ -109,3 +112,6 @@ A repeatable change gives the same result on each run, and someone else can run 
 - Keep the public interface small. Keep decisions apart from disk, network and terminal work.
 - Delete replaced code, flags and config in the same pull request.
 - `make check` also checks untracked files that git does not ignore, so add build output to `.gitignore`.
+- A source file has at most 500 code lines. Blank lines and comments do not count **(enforced)**.
+- Old files over the limit go in `.file-length-exempt`. The list can only shrink **(enforced)**.
+- A Python function has a cyclomatic complexity of 10 or less **(enforced)**.

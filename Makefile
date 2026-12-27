@@ -5,7 +5,7 @@ CHECK_TARGETS :=
 .DEFAULT_GOAL := check
 .PHONY: check hooks length markdownlint links exempt-shrinks
 
-# Each language adds make/<language>.mk. It appends its targets to CHECK_TARGETS.
+# Each language and tool adds a make/*.mk file. It appends its targets to CHECK_TARGETS.
 # The includes come before `check:` because make expands prerequisites when it reads the rule.
 -include $(sort $(wildcard make/*.mk))
 CHECK_TARGETS += length markdownlint links

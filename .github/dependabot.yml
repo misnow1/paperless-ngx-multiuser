@@ -31,3 +31,35 @@ updates:
       pre-commit-minor:
         patterns: ["*"]
         update-types: [minor]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      uv-patch:
+        patterns: ["*"]
+        update-types: [patch]
+      uv-minor:
+        patterns: ["*"]
+        update-types: [minor]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      docker-patch:
+        patterns: ["*"]
+        update-types: [patch]
+      docker-minor:
+        patterns: ["*"]
+        update-types: [minor]
+    ignore:
+      # Dockerfile.test uses the Paperless image that production runs. Its tag and digest change
+      # by hand, together with the production upgrade.
+      - dependency-name: "*paperless-ngx/paperless-ngx"

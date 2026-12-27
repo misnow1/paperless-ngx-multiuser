@@ -6,9 +6,13 @@ repos:
       - id: length
         name: file length
         stages: [pre-commit]
-        language: unsupported
-        entry: "true"
-        files: '^$'
+        language: golang
+        language_version: 1.26.4
+        additional_dependencies: ["github.com/boyter/scc/v4@v4.1.0"]
+        entry: sh scripts/check-file-length
+        args: ["--limit", "500"]
+        exclude: '(^|/)(_?vendor|third_party|node_modules)/'
+        types_or: [python, pyi]
       - id: links
         name: links
         stages: [pre-commit]
@@ -18,6 +22,20 @@ repos:
         files: '\.md$'
         exclude: '(^|/)(_?vendor|third_party|node_modules)/'
         require_serial: true
+      - id: python-lint
+        name: python lint
+        stages: [pre-commit]
+        language: unsupported
+        entry: make python-lint
+        pass_filenames: false
+        types_or: [python, pyi]
+      - id: python-format
+        name: python format
+        stages: [pre-commit]
+        language: unsupported
+        entry: make python-format
+        pass_filenames: false
+        types_or: [python, pyi]
   - repo: https://github.com/DavidAnson/markdownlint-cli2
     rev: f9ea9a3fc0aa417e7aa0eef0d2477acbc75278c3  # frozen: v0.25.0
     hooks:

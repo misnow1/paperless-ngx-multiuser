@@ -1,0 +1,22 @@
+name: Gitleaks
+
+# Every branch, because the repo is public. A pushed branch is scanned before it has a pull request.
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The scan reads the whole history.
+          fetch-depth: 0
+      - run: make gitleaks

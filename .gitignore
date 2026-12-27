@@ -1,2 +1,10 @@
 # The PDF passwords. This repository is public.
 passwords.txt
+
+# Python and test output
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage

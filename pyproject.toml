@@ -1,0 +1,20 @@
+[project]
+name = "paperless-ngx-multiuser"
+version = "0.0.0"
+# The Paperless image has Python 3.14. Without the upper bound, uv can pick a newer one.
+requires-python = ">=3.14,<3.15"
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pikepdf",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
