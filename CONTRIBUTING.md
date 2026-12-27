@@ -57,6 +57,7 @@ When the user is not there, the agent does not take the action. It says in the p
 - The change meets the acceptance criteria, or the part of the ticket that the pull request names.
 - `make check` passes **(enforced)**.
 - `make python-test` passes **(enforced)**.
+- The `shellcheck` and `gitleaks` jobs of CI pass **(enforced)**. `make check` includes shellcheck. Run `make gitleaks` for the scan.
 - You ran the real command, or you say in the pull request why you did not.
 - The same pull request updates the docs that describe the change: the README, `docs/`, ADRs, `GLOSSARY.md`, this file, comments and help text.
 - You finish the review. Its result is under Evidence in the pull request.

@@ -21,7 +21,23 @@ To use the scripts:
 
 ## Development
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](https://docs.astral.sh/uv/). Run `make check` to run all static checks. Run `make hooks` once in each clone to install the pre-commit hooks.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](https://docs.astral.sh/uv/). The tests and the secret scan also need Docker.
+
+| Command | Function |
+|---|---|
+| `make check` | Runs all static checks, which include shellcheck |
+| `make python-test` | Runs the tests of the scripts inside the Paperless image |
+| `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
+| `make gitleaks` | Scans the git history for secrets |
+| `make hooks` | Installs the pre-commit hooks. Run it once in each clone |
+
+### Tests
+
+The tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. They do not touch a Paperless stack that runs on the same host.
+
+To change the Paperless version, change the tag and the digest in `Dockerfile.test`. Do it together with the production upgrade. Dependabot does not change them.
+
+Dependabot also does not update the shellcheck and gitleaks versions. Change them in [make/](make/).
 
 ### Standards
 
@@ -32,11 +48,3 @@ uvx copier update --defaults --vcs-ref HEAD
 ```
 
 Keep `--vcs-ref HEAD` until the template has a tag newer than `v0.1.0`. Without it, the update fails.
-
-### Python
-
-The template has no Python checks here yet. The length check also covers no files. The first Python code is an unchanged copy, so that later fixes are readable as diffs. Add the Python checks in the pull request that adds its tests:
-
-1. Add `pyproject.toml` and `uv.lock`, with `ruff`, `mypy`, `pytest` and `pytest-cov` in the dev group.
-2. Run `uvx copier update --defaults --vcs-ref HEAD --data 'languages=[python]'`.
-3. After the merge, run `scripts/github-settings` again, so the ruleset requires the Python checks. A change to GitHub settings needs the user.

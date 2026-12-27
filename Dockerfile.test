@@ -1,6 +1,14 @@
-# ghcr.io/astral-sh/uv with Python 3.13, pinned by tag and digest. Dependabot follows the tag.
-FROM ghcr.io/astral-sh/uv:0.14.0-python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6
-ENV UV_LINK_MODE=copy
+# The Paperless-ngx image that production runs, pinned by tag and digest. It has Ghostscript, qpdf,
+# poppler and the pikepdf that the scripts use. Change it together with the production upgrade.
+# The image has uv 0.13.10 and CI has 0.14.0. uv 0.13.10 installs a lockfile that 0.14.0 wrote.
+FROM ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517
+# The image default starts Paperless.
+ENTRYPOINT []
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# The test fixtures write to real Paperless paths, so they run only where this is set.
+ENV PRE_CONSUME_TEST_IMAGE=1
+# The scripts contain this path.
+COPY pre-consume/ /usr/src/paperless/scripts/
 WORKDIR /app
 COPY . .
 # The cache mount keeps the uv cache between builds. A change to the source then installs the

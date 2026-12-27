@@ -4,3 +4,5 @@
 **/.ruff_cache
 **/.pytest_cache
 **/__pycache__
+# The PDF passwords never enter an image.
+**/passwords.txt
