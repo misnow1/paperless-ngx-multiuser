@@ -2,4 +2,5 @@
 _commit: archive/bootstrap-cli-10-gcbe6e41
 _src_path: gh:misnow1/msnow-claude
 automerge: native
-languages: []
+languages:
+- python

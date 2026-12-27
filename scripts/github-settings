@@ -18,7 +18,7 @@
 
 AUTOMERGE=native
 # The checks that the ruleset requires. Each one is the name of a job in .github/workflows.
-REQUIRED_CHECKS="file-length markdownlint links"
+REQUIRED_CHECKS="file-length markdownlint links python-lint python-typecheck python-test"
 LABELS="needs-triage needs-info ready-for-agent ready-for-human wontfix"
 # The ID of GitHub Actions. Only that app can post a required check.
 ACTIONS_APP_ID=15368
