@@ -8,10 +8,16 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 | Script | Function |
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below |
-| `removepassword.py` | Decrypts a PDF and copies its PDF attachments to `consume` |
-| `remove-blank-pages.sh` | Removes pages that have little ink |
+| `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
+| `remove-blank-pages.sh` | Removes pages that have little ink. Does not change a PDF whose pages are all blank |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
+
+To use the scripts:
+
+- Copy them to `/usr/src/paperless/scripts`. The scripts contain this path.
+- Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
+- Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
 
 ## Development
 
@@ -29,7 +35,7 @@ Keep `--vcs-ref HEAD` until the template has a tag newer than `v0.1.0`. Without 
 
 ### Python
 
-The template has no Python checks here yet. The length check also covers no files. In the pull request that adds the first Python code:
+The template has no Python checks here yet. The length check also covers no files. The first Python code is a copy that must stay unchanged. Add the Python checks in the pull request that adds its tests:
 
 1. Add `pyproject.toml` and `uv.lock`, with `ruff`, `mypy`, `pytest` and `pytest-cov` in the dev group.
 2. Run `uvx copier update --defaults --vcs-ref HEAD --data 'languages=[python]'`.
