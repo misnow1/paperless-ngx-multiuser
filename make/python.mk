@@ -4,6 +4,10 @@
 PIP_AUDIT_VERSION := 2.10.1
 PIP_AUDIT := uvx --python 3.13 --exclude-newer 2026-11-21T00:00:00Z pip-audit@$(PIP_AUDIT_VERSION)
 PYTHON_RUN := uv run --locked python -m
+# Advisories that `python-audit` skips. Each one needs a reason and a condition to remove it.
+# GHSA-rr9w-vmjp-9cg9: a crash in Pillow ImageMath divide and modulo. Nothing here calls ImageMath.
+# Pillow comes with pikepdf, for the tests only. Remove it when a Pillow above 13.0.0 is locked.
+PIP_AUDIT_IGNORE := --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
 .PHONY: python-lint python-format python-typecheck python-test python-audit
 CHECK_TARGETS += python-lint python-format python-typecheck
@@ -36,4 +40,4 @@ python-audit:
 	@req=$$(mktemp) || exit 1; trap 'rm -f "$$req"' EXIT; \
 	uv export --locked --no-emit-project --no-emit-workspace --no-emit-local --no-hashes \
 		--all-extras --all-groups --quiet -o "$$req" || exit 1; \
-	$(PIP_AUDIT) --disable-pip --no-deps -r "$$req"
+	$(PIP_AUDIT) --disable-pip --no-deps $(PIP_AUDIT_IGNORE) -r "$$req"
