@@ -38,7 +38,6 @@ def unlock_pdf(file_path: str) -> None:
         password = p.strip()
         try:
             with pikepdf.open(file_path, password=password, allow_overwriting_input=True) as pdf:
-                # print("password is working")
                 print("unlocked succesfully")
                 pdf.save(file_path, deterministic_id=True)
                 break
@@ -53,12 +52,13 @@ def extract_pdf_attachments(file_path: str) -> None:
     with pikepdf.open(file_path) as pdf:
         ats = pdf.attachments
         for atm in ats:
-            trg_filename = ats[atm].filename
+            attachment = ats[atm]
+            trg_filename = attachment.filename
             if is_pdf(trg_filename):
                 trg_file_path = os.path.join(CONSUME_PATH, trg_filename)
                 try:
                     with open(trg_file_path, "wb") as wb:
-                        wb.write(ats[atm].obj["/EF"]["/F"].read_bytes())
+                        wb.write(attachment.obj["/EF"]["/F"].read_bytes())
                         print("saved: ", trg_file_path)
                 except Exception:
                     print("error ", trg_file_path)
