@@ -8,7 +8,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 | Script | Function |
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below, and stops at the first one that fails |
-| `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to the consume folder of the user |
+| `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to the user folder |
 | `remove-blank-pages.sh` | Logs the blank pages of a PDF. Removes them only when you turn removal on |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
@@ -29,16 +29,17 @@ Some encrypted PDFs open without a password. Their import does not fail when the
 
 ### PDF attachments
 
-`removepassword.py` saves each PDF attachment in the folder of the PDF that carries it. Paperless then imports the attachment, and the same workflow gives it an owner. This applies to a PDF in a folder below `consume`, such as `consume/alice/` or `consume/alice/taxes/`.
+`removepassword.py` saves each PDF attachment in the user folder, beside the PDF that carries it. Paperless then imports the attachment, and the same workflow gives it an owner. A user folder is a folder below `consume`, such as `consume/alice/` or `consume/alice/taxes/`.
 
 The script uses only the base name of the attachment. It removes leading dots and characters that are not printable. It never overwrites a file. When the name is in use, it adds a number, such as `invoice (1).pdf`. When that file has the same content, it saves nothing.
 
-A web upload, a mail import and a file that a barcode split made have no user folder. The same is true of a PDF in the root of `consume`. For these, the log says that the attachment is not extracted. The attachment stays in the stored PDF.
+A web upload and a mail import have no user folder. The same is true of a PDF in the root of `consume`. For these, the log says that the attachment is not extracted. The attachment stays in the stored PDF. The script also does not extract an empty attachment.
 
 These limits apply:
 
 - A barcode split copies only the pages. Paperless splits a PDF before the script runs, so the attachments of a split PDF are lost.
 - When a later step fails the import, a retry can import an attachment a second time.
+- A file name has at most 255 bytes. An attachment with a longer name, also with its number, stays in the stored PDF.
 
 ### Blank pages
 

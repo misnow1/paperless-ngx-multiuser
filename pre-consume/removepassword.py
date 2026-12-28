@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import itertools
 import os
 import secrets
 import sys
@@ -105,7 +104,7 @@ def decrypt(file_path: str) -> None:
 
 
 def target_folder(source: str | None) -> Path | None:
-    """Return the folder of the file being consumed, if that is a folder of a user."""
+    """Return the folder of the file being consumed, if that is a user folder."""
     if not source:
         return None
     folder = Path(source).resolve().parent
@@ -122,20 +121,29 @@ def safe_name(filename: str) -> str:
     return "".join(c for c in base if c.isprintable()).lstrip(".")
 
 
+def has_content(path: Path, data: bytes) -> bool:
+    """Report whether the file has this data. A file that cannot be read does not."""
+    try:
+        return path.is_file() and path.read_bytes() == data
+    except OSError:
+        return False
+
+
 def reserve_name(folder: Path, name: str, data: bytes) -> Path | None:
     """Make an empty file with a free name. Return None when a file has the name and the data."""
     stem, suffix = os.path.splitext(name)
-    for number in itertools.count():
+    number = 0
+    while True:
         target = folder / (f"{stem} ({number}){suffix}" if number else name)
         try:
             target.open("xb").close()
         except FileExistsError:
-            if target.is_file() and target.read_bytes() == data:
+            if has_content(target, data):
                 print("already there: ", target)
                 return None
+            number += 1
             continue
         return target
-    raise AssertionError("unreachable")
 
 
 def save_attachment(folder: Path, name: str, data: bytes) -> None:
@@ -166,7 +174,12 @@ def extract_attachment(pdf: pikepdf.Pdf, key: str, folder: Path | None) -> None:
     elif folder is None:
         print(f"not extracted: {name}: the source is not in a user folder")
     else:
-        save_attachment(folder, name, attachment.obj["/EF"]["/F"].read_bytes())
+        data = attachment.obj["/EF"]["/F"].read_bytes()
+        # Paperless never imports an empty file, so it would stay in the folder.
+        if data:
+            save_attachment(folder, name, data)
+        else:
+            print(f"not extracted: {name}: it is empty")
 
 
 def extract_pdf_attachments(file_path: str, folder: Path | None) -> None:

@@ -26,7 +26,7 @@ def script_path() -> str:
 
 
 class Paperless:
-    """The fixed paths that the scripts use. It removes only the files that a test made."""
+    """The fixed paths that the scripts use. It removes only what a test made."""
 
     def __init__(self) -> None:
         self._made: list[Path] = []
@@ -35,12 +35,6 @@ class Paperless:
     def set_passwords(self, *passwords: str) -> None:
         self._made.append(PASSWORDS)
         PASSWORDS.write_text("".join(f"{p}\n" for p in passwords))
-
-    def consumed(self, name: str) -> Path:
-        """Return the path in the consume folder that the test expects a script to write."""
-        path = CONSUME / name
-        self._made.append(path)
-        return path
 
     def folder(self, path: Path) -> Path:
         """Make a folder that the clean-up removes with all its files."""

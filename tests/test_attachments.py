@@ -174,7 +174,7 @@ def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_
     assert b"/EF" in result.stdout
 
 
-def test_an_error_between_attachments_does_not_fail_the_import(
+def test_an_attachment_with_an_unreadable_name_does_not_fail_the_import(
     paperless: Paperless, tmp_path: Path
 ) -> None:
     folder = paperless.user_folder()
@@ -185,3 +185,39 @@ def test_an_error_between_attachments_does_not_fail_the_import(
 
     assert files(folder) == {}
     assert b"error 'x.pdf': broken for the test" in result.stdout
+
+
+def test_attachments_that_cannot_be_listed_do_not_fail_the_import(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"x.pdf": DATA})
+    tools = broken_pikepdf(tmp_path, "Attachments.__iter__", module="pikepdf._core")
+
+    result = run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {}
+    assert b"cannot extract the attachments: broken for the test" in result.stderr
+
+
+def test_a_file_that_cannot_be_read_is_not_taken_as_the_same(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    folder = paperless.user_folder()
+    (folder / "x.pdf").write_bytes(DATA)
+    document = carrier(tmp_path, {"x.pdf": DATA})
+    tools = broken_pikepdf(tmp_path, "Path.read_bytes", module="pathlib", error="OSError")
+
+    run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {"x.pdf": DATA, "x (1).pdf": DATA}
+
+
+def test_an_empty_attachment_is_not_saved(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"empty.pdf": b""})
+
+    result = run(paperless, document, folder / "scan.pdf")
+
+    assert files(folder) == {}
+    assert b"not extracted: empty.pdf: it is empty" in result.stdout
