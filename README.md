@@ -8,7 +8,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 | Script | Function |
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below, and stops at the first one that fails |
-| `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
+| `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to the user folder |
 | `remove-blank-pages.sh` | Logs the blank pages of a PDF. Removes them only when you turn removal on |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
@@ -26,6 +26,21 @@ To use the scripts:
 The import of a PDF that needs a password fails when none of the passwords opens it. It also fails when `passwords.txt` is missing, is empty or cannot be read. The log says which of these happened. It never shows a password.
 
 Some encrypted PDFs open without a password. Their import does not fail when the script cannot remove the encryption, and they then stay encrypted. A blank line in `passwords.txt` removes the encryption from such a PDF.
+
+### PDF attachments
+
+`removepassword.py` saves each PDF attachment in the user folder, beside the PDF that carries it. Paperless then imports the attachment, and the same workflow gives it an owner. A user folder is a folder below `consume`, such as `consume/alice/` or `consume/alice/taxes/`.
+
+The script uses only the base name of the attachment. It removes leading dots and characters that are not printable. It does not overwrite a file. When the name is in use, it adds a number, such as `invoice (1).pdf`. When that file has the same content, it saves nothing.
+
+A web upload and a mail import have no user folder. The same is true of a PDF in the root of `consume`. For these, the log says that the attachment is not extracted. The attachment stays in the stored PDF. The script also does not extract an empty attachment.
+
+These limits apply:
+
+- The script uses a hard link to give a file its name. Where the file system has no hard links, it makes an empty file and renames over it. A file that another program writes to the same name between these two steps is lost.
+- A barcode split copies only the pages. Paperless splits a PDF before the script runs, so the attachments of a split PDF are lost.
+- When a later step fails the import, a retry can import an attachment a second time.
+- A file name has at most 255 bytes. An attachment with a longer name, also with its number, stays in the stored PDF.
 
 ### Blank pages
 
@@ -98,7 +113,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

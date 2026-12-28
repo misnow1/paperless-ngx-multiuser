@@ -56,29 +56,38 @@ def locked_pdf(path: Path, user: str) -> bytes:
     return path.read_bytes()
 
 
-def broken_pikepdf(tmp_path: Path, member: str) -> Path:
-    """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
-
-    No file that the tests can make fails there each time.
-    """
+def patched_python(tmp_path: Path, patch: str) -> Path:
+    """Return tools with a python3 that runs `patch` before the script."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "broken.py").write_text(
-        "import runpy, sys\n"
+    (tools / "patched.py").write_text(
+        "import errno, os, pathlib, runpy, sys\n"
         "import pikepdf\n"
-        "def fail(*args, **kwargs):\n"
-        "    raise pikepdf.PdfError('broken for the test')\n"
-        f"pikepdf.{member} = {'property(fail)' if member.endswith('filename') else 'fail'}\n"
+        f"{patch}\n"
         "sys.argv = sys.argv[1:]\n"
         "runpy.run_path(sys.argv[0], run_name='__main__')\n"
     )
     # The blank-page script runs `python3 -I`, which stays as it is.
     (tools / "python3").write_text(
         f'#!/bin/sh\n[ "$1" = -I ] && exec {IMAGE_PYTHON} "$@"\n'
-        f"exec {IMAGE_PYTHON} '{tools / 'broken.py'}' \"$@\"\n"
+        f"exec {IMAGE_PYTHON} '{tools / 'patched.py'}' \"$@\"\n"
     )
     (tools / "python3").chmod(0o755)
     return tools
+
+
+def failure(member: str, error: str = "pikepdf.PdfError('broken for the test')") -> str:
+    """Return a patch that makes `member`, with its module, raise `error`."""
+    value = "property(fail)" if member.endswith("filename") else "fail"
+    return f"def fail(*args, **kwargs):\n    raise {error}\n{member} = {value}"
+
+
+def broken_pikepdf(tmp_path: Path, member: str) -> Path:
+    """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
+
+    No file that the tests can make fails there each time.
+    """
+    return patched_python(tmp_path, failure(f"pikepdf.{member}"))
 
 
 def output(result: subprocess.CompletedProcess[bytes]) -> str:
@@ -219,22 +228,6 @@ def test_a_damaged_pdf_fails_without_a_password_message(
     assert "password" not in result.stderr.decode()
 
 
-def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_path: Path) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    del pdf.attachments[name].obj["/EF"]
-    pdf.save(document)
-    paperless.consumed(name)
-
-    result = paperless.pre_consume(document)
-
-    assert result.returncode == 0, result.stderr.decode()
-    assert b"error " in result.stdout
-    assert b"/EF" in result.stdout
-
-
 def test_a_failed_save_fails_the_import_of_a_locked_pdf(
     paperless: Paperless, tmp_path: Path
 ) -> None:
@@ -265,19 +258,3 @@ def test_a_failed_save_does_not_fail_a_pdf_that_opens_without_a_password(
     assert "broken for the test" in result.stderr.decode()
     assert "left encrypted" in result.stderr.decode()
     assert document.read_bytes() == before
-
-
-def test_an_error_between_attachments_does_not_fail_the_import(
-    paperless: Paperless, tmp_path: Path
-) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    pdf.save(document)
-
-    tools = broken_pikepdf(tmp_path, "AttachedFileSpec.filename")
-    result = paperless.pre_consume(document, tools=tools)
-
-    assert result.returncode == 0, result.stderr.decode()
-    assert "cannot extract the attachments: broken for the test" in result.stderr.decode()

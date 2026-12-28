@@ -25,3 +25,19 @@ def test_import_runs_the_scripts_and_assigns_the_owner(stack: Stack, tmp_path: P
     assert page_widths(original) == [500, 520]
     # The README says that the log of the container shows the lines of the script.
     assert b"Removed pages: 2" in stack.project.compose("logs", "--no-color", "webserver")
+
+
+def test_an_attachment_gets_the_owner_of_its_pdf(stack: Stack, tmp_path: Path) -> None:
+    # The widths differ from the other test, so Paperless does not see a duplicate.
+    attachment = tmp_path / "attachment.pdf"
+    make_pdf([(530, INKED)]).save(attachment)
+    carrier = tmp_path / "carrier.pdf"
+    pdf = make_pdf([(540, INKED)])
+    name = "stack-attachment.pdf"
+    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, attachment.read_bytes(), filename=name)
+    pdf.save(carrier)
+
+    stack.consume("alice", "stack-carrier.pdf", carrier.read_bytes())
+
+    assert stack.wait_for_document("stack-carrier")["owner"] == stack.users["alice"]
+    assert stack.wait_for_document("stack-attachment")["owner"] == stack.users["alice"]

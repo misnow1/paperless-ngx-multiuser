@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 
+import errno
 import os
+import secrets
 import sys
+from pathlib import Path
 
 import pikepdf
 
 PASS_FILE_PATH = "/usr/src/paperless/scripts/passwords.txt"
 CONSUME_PATH = "/usr/src/paperless/consume/"
+# The errors of a file system that cannot make a hard link. A network mount can report EACCES, and
+# Linux NFS can report ENOTSUPP (524), which the errno module does not have.
+NO_HARD_LINKS = (errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOSYS, 524)
 
 
 class PasswordFileError(Exception):
@@ -101,23 +107,104 @@ def decrypt(file_path: str) -> None:
         print("not encrypted")
 
 
-def extract_pdf_attachments(file_path: str) -> None:
+def target_folder(source: str | None) -> Path | None:
+    """Return the folder of the file being consumed, if that is a user folder."""
+    if not source:
+        return None
+    folder = Path(source).resolve().parent
+    root = Path(CONSUME_PATH).resolve()
+    if folder == root or not folder.is_relative_to(root):
+        return None
+    return folder
+
+
+def safe_name(filename: str) -> str:
+    """Return the base name of an attachment name. It cannot name a hidden file or a path."""
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    # The log has one line for each message, so a name must not have a line break.
+    return "".join(c for c in base if c.isprintable()).lstrip(".")
+
+
+def has_content(path: Path, data: bytes) -> bool:
+    """Report whether the file has this data. A file that cannot be read does not."""
+    try:
+        return path.is_file() and path.read_bytes() == data
+    except OSError:
+        return False
+
+
+def give_name(partial: Path, target: Path) -> None:
+    """Give the file the name `target`. Raise FileExistsError when the name is in use."""
+    try:
+        os.link(partial, target)
+        return
+    except OSError as error:
+        if error.errno not in NO_HARD_LINKS:
+            raise
+    # Without hard links, take the name with an empty file, then rename over it. A file that another
+    # program writes to the name between these two steps is lost.
+    target.open("xb").close()
+    try:
+        os.replace(partial, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def publish(partial: Path, folder: Path, name: str, data: bytes) -> None:
+    """Give the file a free name, unless a file already has the name and the data."""
+    stem, suffix = os.path.splitext(name)
+    number = 0
+    while True:
+        target = folder / (f"{stem} ({number}){suffix}" if number else name)
+        try:
+            give_name(partial, target)
+        except FileExistsError:
+            if has_content(target, data):
+                print("already there: ", target)
+                return
+            number += 1
+            continue
+        print("saved: ", target)
+        return
+
+
+def save_attachment(folder: Path, name: str, data: bytes) -> None:
+    """Save the data under a free name. It never overwrites a file where hard links work."""
+    # Paperless ignores a `._` name, so it never reads a half-written file.
+    partial = folder / f"._{secrets.token_hex(16)}.pdf"
+    try:
+        with partial.open("xb") as file:
+            file.write(data)
+        publish(partial, folder, name, data)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def extract_attachment(pdf: pikepdf.Pdf, key: str, folder: Path | None) -> None:
+    attachment = pdf.attachments[key]
+    name = safe_name(attachment.filename)
+    if not is_pdf(name):
+        print("skipped: ", name)
+    elif folder is None:
+        print(f"not extracted: {name}: the source is not in a user folder")
+    else:
+        data = attachment.obj["/EF"]["/F"].read_bytes()
+        # Paperless never imports an empty file, so it would stay in the folder.
+        if data:
+            save_attachment(folder, name, data)
+        else:
+            print(f"not extracted: {name}: it is empty")
+
+
+def extract_pdf_attachments(file_path: str, folder: Path | None) -> None:
     with pikepdf.open(file_path) as pdf:
-        ats = pdf.attachments
-        for atm in ats:
-            attachment = ats[atm]
-            trg_filename = attachment.filename
-            if is_pdf(trg_filename):
-                trg_file_path = os.path.join(CONSUME_PATH, trg_filename)
-                try:
-                    with open(trg_file_path, "wb") as wb:
-                        wb.write(attachment.obj["/EF"]["/F"].read_bytes())
-                        print("saved: ", trg_file_path)
-                except Exception as error:
-                    print("error ", trg_file_path, error)
-                    continue
-            else:
-                print("skipped: ", trg_filename)
+        for key in pdf.attachments:
+            # One attachment that fails does not stop the others.
+            try:
+                extract_attachment(pdf, key, folder)
+            except Exception as error:
+                print(f"error {key!r}: {error}")
 
 
 def main() -> None:
@@ -137,7 +224,8 @@ def main() -> None:
         print("getting attachments")
         # An attachment that cannot be extracted stays in the PDF, so the import goes on.
         try:
-            extract_pdf_attachments(src_file_path)
+            folder = target_folder(os.environ.get("DOCUMENT_SOURCE_PATH"))
+            extract_pdf_attachments(src_file_path, folder)
         except Exception as error:
             print(f"cannot extract the attachments: {error}", file=sys.stderr)
     else:
