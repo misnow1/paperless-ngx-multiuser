@@ -56,33 +56,38 @@ def locked_pdf(path: Path, user: str) -> bytes:
     return path.read_bytes()
 
 
-def broken_pikepdf(
-    tmp_path: Path, member: str, module: str = "pikepdf", error: str = "pikepdf.PdfError"
-) -> Path:
-    """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
-
-    Another `module` makes a failure that is not in pikepdf, such as a failed rename.
-
-    No file that the tests can make fails there each time.
-    """
+def patched_python(tmp_path: Path, patch: str) -> Path:
+    """Return tools with a python3 that runs `patch` before the script."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "broken.py").write_text(
-        "import runpy, sys\n"
-        "import os, pathlib, pikepdf\n"
-        "def fail(*args, **kwargs):\n"
-        f"    raise {error}('broken for the test')\n"
-        f"{module}.{member} = {'property(fail)' if member.endswith('filename') else 'fail'}\n"
+    (tools / "patched.py").write_text(
+        "import errno, os, pathlib, runpy, sys\n"
+        "import pikepdf\n"
+        f"{patch}\n"
         "sys.argv = sys.argv[1:]\n"
         "runpy.run_path(sys.argv[0], run_name='__main__')\n"
     )
     # The blank-page script runs `python3 -I`, which stays as it is.
     (tools / "python3").write_text(
         f'#!/bin/sh\n[ "$1" = -I ] && exec {IMAGE_PYTHON} "$@"\n'
-        f"exec {IMAGE_PYTHON} '{tools / 'broken.py'}' \"$@\"\n"
+        f"exec {IMAGE_PYTHON} '{tools / 'patched.py'}' \"$@\"\n"
     )
     (tools / "python3").chmod(0o755)
     return tools
+
+
+def failure(member: str, error: str = "pikepdf.PdfError('broken for the test')") -> str:
+    """Return a patch that makes `member`, with its module, raise `error`."""
+    value = "property(fail)" if member.endswith("filename") else "fail"
+    return f"def fail(*args, **kwargs):\n    raise {error}\n{member} = {value}"
+
+
+def broken_pikepdf(tmp_path: Path, member: str) -> Path:
+    """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
+
+    No file that the tests can make fails there each time.
+    """
+    return patched_python(tmp_path, failure(f"pikepdf.{member}"))
 
 
 def output(result: subprocess.CompletedProcess[bytes]) -> str:

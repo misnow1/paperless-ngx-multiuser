@@ -9,9 +9,19 @@ import pytest
 
 from tests.conftest import CONSUME, Paperless
 from tests.test_pre_consume import INKED, make_pdf
-from tests.test_unlock import broken_pikepdf
+from tests.test_unlock import broken_pikepdf, failure, patched_python
 
 DATA = b"%PDF-1.7 attached\n"
+# The errors of a file system that has no hard links.
+NO_HARD_LINKS = failure("os.link", "OSError(errno.EOPNOTSUPP, 'no hard links')")
+# Another program writes `x.pdf` after the script chose the name, just before it takes it.
+LATE_SCAN = """
+def take(real, source, target):
+    if os.path.basename(target) == 'x.pdf':
+        pathlib.Path(target).write_bytes(b'SCAN')
+    real(source, target)
+os.link = lambda source, target, real=os.link: take(real, source, target)
+"""
 
 
 def carrier(tmp_path: Path, attachments: dict[str, bytes]) -> Path:
@@ -112,10 +122,43 @@ def test_a_name_that_is_too_long_leaves_no_file(paperless: Paperless, tmp_path: 
     assert b"File name too long" in result.stdout
 
 
-def test_a_failed_rename_leaves_no_file(paperless: Paperless, tmp_path: Path) -> None:
+def test_a_file_that_appears_at_the_last_moment_is_kept(
+    paperless: Paperless, tmp_path: Path
+) -> None:
     folder = paperless.user_folder()
     document = carrier(tmp_path, {"x.pdf": DATA})
-    tools = broken_pikepdf(tmp_path, "replace", module="os")
+    tools = patched_python(tmp_path, LATE_SCAN)
+
+    run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {"x.pdf": b"SCAN", "x (1).pdf": DATA}
+
+
+def test_without_hard_links_a_file_is_still_saved_and_none_is_overwritten(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    folder = paperless.user_folder()
+    (folder / "x.pdf").write_bytes(b"first")
+    document = carrier(tmp_path, {"x.pdf": DATA})
+    tools = patched_python(tmp_path, NO_HARD_LINKS)
+
+    run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {"x.pdf": b"first", "x (1).pdf": DATA}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        failure("os.link", "OSError(errno.EIO, 'broken for the test')"),
+        NO_HARD_LINKS + "\n" + failure("os.replace", "OSError('broken for the test')"),
+    ],
+    ids=["link", "rename"],
+)
+def test_a_failed_save_leaves_no_file(paperless: Paperless, tmp_path: Path, patch: str) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"x.pdf": DATA})
+    tools = patched_python(tmp_path, patch)
 
     result = run(paperless, document, folder / "scan.pdf", tools=tools)
 
@@ -192,7 +235,7 @@ def test_attachments_that_cannot_be_listed_do_not_fail_the_import(
 ) -> None:
     folder = paperless.user_folder()
     document = carrier(tmp_path, {"x.pdf": DATA})
-    tools = broken_pikepdf(tmp_path, "Attachments.__iter__", module="pikepdf._core")
+    tools = patched_python(tmp_path, failure("pikepdf._core.Attachments.__iter__"))
 
     result = run(paperless, document, folder / "scan.pdf", tools=tools)
 
@@ -206,7 +249,7 @@ def test_a_file_that_cannot_be_read_is_not_taken_as_the_same(
     folder = paperless.user_folder()
     (folder / "x.pdf").write_bytes(DATA)
     document = carrier(tmp_path, {"x.pdf": DATA})
-    tools = broken_pikepdf(tmp_path, "Path.read_bytes", module="pathlib", error="OSError")
+    tools = patched_python(tmp_path, failure("pathlib.Path.read_bytes", "OSError()"))
 
     run(paperless, document, folder / "scan.pdf", tools=tools)
 

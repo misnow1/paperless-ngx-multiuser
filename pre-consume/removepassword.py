@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import errno
 import os
 import secrets
 import sys
@@ -9,6 +10,8 @@ import pikepdf
 
 PASS_FILE_PATH = "/usr/src/paperless/scripts/passwords.txt"
 CONSUME_PATH = "/usr/src/paperless/consume/"
+# The errors of a file system that cannot make a hard link.
+NO_HARD_LINKS = (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS)
 
 
 class PasswordFileError(Exception):
@@ -129,39 +132,50 @@ def has_content(path: Path, data: bytes) -> bool:
         return False
 
 
-def reserve_name(folder: Path, name: str, data: bytes) -> Path | None:
-    """Make an empty file with a free name. Return None when a file has the name and the data."""
+def give_name(partial: Path, target: Path) -> None:
+    """Give the file the name `target`. Raise FileExistsError when the name is in use."""
+    try:
+        os.link(partial, target)
+        return
+    except OSError as error:
+        if error.errno not in NO_HARD_LINKS:
+            raise
+    # Without hard links, take the name with an empty file, then rename over it. A file that another
+    # program writes to the name between these two steps is lost.
+    target.open("xb").close()
+    try:
+        os.replace(partial, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def publish(partial: Path, folder: Path, name: str, data: bytes) -> None:
+    """Give the file a free name, unless a file already has the name and the data."""
     stem, suffix = os.path.splitext(name)
     number = 0
     while True:
         target = folder / (f"{stem} ({number}){suffix}" if number else name)
         try:
-            target.open("xb").close()
+            give_name(partial, target)
         except FileExistsError:
             if has_content(target, data):
                 print("already there: ", target)
-                return None
+                return
             number += 1
             continue
-        return target
+        print("saved: ", target)
+        return
 
 
 def save_attachment(folder: Path, name: str, data: bytes) -> None:
-    """Save the data under a free name. It never overwrites a file."""
-    # Paperless ignores a `._` name and an empty file, so it never reads a half-written file.
+    """Save the data under a free name. It never overwrites a file where hard links work."""
+    # Paperless ignores a `._` name, so it never reads a half-written file.
     partial = folder / f"._{secrets.token_hex(16)}.pdf"
-    target = None
     try:
         with partial.open("xb") as file:
             file.write(data)
-        target = reserve_name(folder, name, data)
-        if target:
-            os.replace(partial, target)
-            print("saved: ", target)
-    except BaseException:
-        if target:
-            target.unlink(missing_ok=True)
-        raise
+        publish(partial, folder, name, data)
     finally:
         partial.unlink(missing_ok=True)
 
