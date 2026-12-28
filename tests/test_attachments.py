@@ -134,13 +134,15 @@ def test_a_file_that_appears_at_the_last_moment_is_kept(
     assert files(folder) == {"x.pdf": b"SCAN", "x (1).pdf": DATA}
 
 
+# A network mount can report EACCES, or the 524 that Linux NFS uses for "not supported".
+@pytest.mark.parametrize("code", ["errno.EOPNOTSUPP", "errno.EPERM", "errno.EACCES", "524"])
 def test_without_hard_links_a_file_is_still_saved_and_none_is_overwritten(
-    paperless: Paperless, tmp_path: Path
+    paperless: Paperless, tmp_path: Path, code: str
 ) -> None:
     folder = paperless.user_folder()
     (folder / "x.pdf").write_bytes(b"first")
     document = carrier(tmp_path, {"x.pdf": DATA})
-    tools = patched_python(tmp_path, NO_HARD_LINKS)
+    tools = patched_python(tmp_path, failure("os.link", f"OSError({code}, 'no hard links')"))
 
     run(paperless, document, folder / "scan.pdf", tools=tools)
 

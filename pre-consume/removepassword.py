@@ -10,8 +10,9 @@ import pikepdf
 
 PASS_FILE_PATH = "/usr/src/paperless/scripts/passwords.txt"
 CONSUME_PATH = "/usr/src/paperless/consume/"
-# The errors of a file system that cannot make a hard link.
-NO_HARD_LINKS = (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS)
+# The errors of a file system that cannot make a hard link. A network mount can report EACCES, and
+# Linux NFS can report ENOTSUPP (524), which the errno module does not have.
+NO_HARD_LINKS = (errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOSYS, 524)
 
 
 class PasswordFileError(Exception):
