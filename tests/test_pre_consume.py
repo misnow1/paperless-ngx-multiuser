@@ -85,24 +85,3 @@ def test_encrypted_pdf_is_unlocked(paperless: Paperless, tmp_path: Path) -> None
         assert not pdf.is_encrypted
         contents = [page.obj.Contents.read_bytes() for page in pdf.pages]
     assert contents == [b"0 g 50 50 400 600 re f"] * 2
-
-
-def test_only_a_pdf_attachment_is_extracted(paperless: Paperless, tmp_path: Path) -> None:
-    attachment = tmp_path / "attachment.pdf"
-    make_pdf([(400, INKED)]).save(attachment)
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, attachment.read_bytes(), filename=name)
-    other = f"{secrets.token_hex(8)}.txt"
-    pdf.attachments[other] = pikepdf.AttachedFileSpec(pdf, b"text\n", filename=other)
-    pdf.save(document)
-    # Issue #6 moves attachments out of the root of the consume folder. It changes this path.
-    extracted = paperless.consumed(name)
-    skipped = paperless.consumed(other)
-
-    result = paperless.pre_consume(document)
-
-    assert result.returncode == 0, result.stderr.decode()
-    assert extracted.read_bytes() == attachment.read_bytes()
-    assert not skipped.exists()

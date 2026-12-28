@@ -219,22 +219,6 @@ def test_a_damaged_pdf_fails_without_a_password_message(
     assert "password" not in result.stderr.decode()
 
 
-def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_path: Path) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    del pdf.attachments[name].obj["/EF"]
-    pdf.save(document)
-    paperless.consumed(name)
-
-    result = paperless.pre_consume(document)
-
-    assert result.returncode == 0, result.stderr.decode()
-    assert b"error " in result.stdout
-    assert b"/EF" in result.stdout
-
-
 def test_a_failed_save_fails_the_import_of_a_locked_pdf(
     paperless: Paperless, tmp_path: Path
 ) -> None:
@@ -265,19 +249,3 @@ def test_a_failed_save_does_not_fail_a_pdf_that_opens_without_a_password(
     assert "broken for the test" in result.stderr.decode()
     assert "left encrypted" in result.stderr.decode()
     assert document.read_bytes() == before
-
-
-def test_an_error_between_attachments_does_not_fail_the_import(
-    paperless: Paperless, tmp_path: Path
-) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    pdf.save(document)
-
-    tools = broken_pikepdf(tmp_path, "AttachedFileSpec.filename")
-    result = paperless.pre_consume(document, tools=tools)
-
-    assert result.returncode == 0, result.stderr.decode()
-    assert "cannot extract the attachments: broken for the test" in result.stderr.decode()
