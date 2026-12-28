@@ -73,14 +73,15 @@ has_ocr_text() {
   [ -n "$text" ]
 }
 
-# Run check $1 on page $2. Succeed when it finds no content, else log why the page is kept.
+# Run check $1 on page $2. Succeed when it finds no content, else log why the page is kept. $3 is
+# the ink of the page. $4 names the content, and $5 names the check.
 passes() {
   local status=0
   "$1" "$2" || status=$?
   case $status in
-    0) echo >&2 "Page $2 has ink $ink and $3: page kept" ;;
+    0) echo >&2 "Page $2 has ink $3 and $4: page kept" ;;
     1) return 0 ;;
-    *) echo >&2 "Page $2: the $4 check failed: page kept" ;;
+    *) echo >&2 "Page $2: the $5 check failed: page kept" ;;
   esac
   return 1
 }
@@ -97,9 +98,9 @@ is_blank() {
     return 1
   fi
   # OCR is the slow check, so it runs last.
-  passes has_text "$1" "text" "text" || return 1
-  passes has_annotation "$1" "an annotation" "annotation" || return 1
-  passes has_ocr_text "$1" "OCR text" "OCR" || return 1
+  passes has_text "$1" "$ink" "text" "text" || return 1
+  passes has_annotation "$1" "$ink" "an annotation" "annotation" || return 1
+  passes has_ocr_text "$1" "$ink" "OCR text" "OCR" || return 1
   echo >&2 "Page $1 has ink $ink and no content: page is blank"
 }
 

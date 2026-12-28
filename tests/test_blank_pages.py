@@ -1,5 +1,6 @@
 """Blank-page removal never loses a real page. The PDFs are made for each run."""
 
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -235,8 +236,8 @@ def test_a_cropped_page_is_measured_on_its_visible_area(
     document = tmp_path / "cropped.pdf"
     pdf = three_pages()
     page = pdf.pages[1].obj
-    # A mark of about 0.06 ink on the full page, and about 30 on the visible area.
-    page.MediaBox = Array([0, 0, 5000, 7000])
+    # A mark of about 0.33 ink on the full page, and about 30 on the visible area.
+    page.MediaBox = Array([0, 0, 2000, 3000])
     page.CropBox = Array([0, 0, 200, 300])
     page.Contents = pdf.make_stream(b"0 g 10 10 100 200 re f")
     pdf.save(document)
@@ -245,6 +246,8 @@ def test_a_cropped_page_is_measured_on_its_visible_area(
 
     assert result.returncode == 0, result.stderr.decode()
     assert len(page_widths(document)) == 3
+    # Only the ink keeps the page. An OCR line or a failed measurement would also leave three pages.
+    assert re.search(rb"Page 2 has ink [0-9.]+: page kept", result.stderr), result.stderr
 
 
 def test_an_unmeasurable_page_stops_each_removal(paperless: Paperless, tmp_path: Path) -> None:
