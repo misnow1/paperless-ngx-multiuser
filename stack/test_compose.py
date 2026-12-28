@@ -1,11 +1,14 @@
 """The throwaway stack removes what it makes, and touches nothing else.
 
+Its folder is in the clone, so Docker can mount it.
+
 This suite can run beside a real deployment. So a test never names a real project where a bug in
 the code under test could act on it.
 """
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +27,34 @@ def resources(name: str) -> list[str]:
     )
     listed = [subprocess.run(c, check=True, capture_output=True, text=True) for c in commands]
     return [line for result in listed for line in result.stdout.splitlines() if name in line]
+
+
+def test_the_stack_folder_is_in_the_clone() -> None:
+    clone = Path(__file__).resolve().parent.parent
+    project = Project()
+
+    try:
+        assert project.folder.parent == clone / ".stack"
+    finally:
+        project.stop()
+
+
+def test_the_container_sees_the_scripts() -> None:
+    project = Project()
+    scripts = "/usr/src/paperless/scripts"
+    args = ("run", "--rm", "-T", "--no-deps", "--entrypoint", "ls", "webserver", scripts)
+
+    try:
+        listed = project.compose(*args).decode().split()
+    finally:
+        project.stop()
+
+    assert sorted(listed) == [
+        "passwords.txt",
+        "pre-consume.sh",
+        "remove-blank-pages.sh",
+        "removepassword.py",
+    ]
 
 
 def test_a_failed_start_leaves_nothing_behind() -> None:
