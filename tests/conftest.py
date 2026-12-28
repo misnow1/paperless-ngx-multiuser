@@ -46,7 +46,8 @@ class Paperless:
     ) -> subprocess.CompletedProcess[bytes]:
         """Run the wrapper. A program in `tools` replaces the one of the image.
 
-        `remove` is the value of REMOVE_BLANK_PAGES. None leaves the variable unset.
+        `remove` is the value of REMOVE_BLANK_PAGES. None leaves the variable unset. The script
+        itself removes nothing without it, but most tests check what a removal does.
         """
         path = script_path()
         if tools:

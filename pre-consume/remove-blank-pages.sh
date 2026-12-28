@@ -13,6 +13,12 @@ IN="$DOCUMENT_WORKING_PATH"
 # text can measure less than this limit, so the other checks are also necessary.
 THRESHOLD=0.5
 
+# Only "true" removes pages. Check the value here, so that each import shows a typing error.
+REMOVE=${REMOVE_BLANK_PAGES:-false}
+if [ "$REMOVE" != true ] && [ "$REMOVE" != false ]; then
+  echo >&2 "REMOVE_BLANK_PAGES is not true or false: no page removed"
+fi
+
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -152,16 +158,10 @@ if [ "$unmeasured" -eq 1 ]; then
   exit 0
 fi
 
-case ${REMOVE_BLANK_PAGES:-false} in
-  true) ;;
-  *)
-    if [ "${REMOVE_BLANK_PAGES:-false}" != false ]; then
-      echo >&2 "REMOVE_BLANK_PAGES is not true or false: no page removed"
-    fi
-    echo >&2 "Would remove pages: ${blank[*]}"
-    exit 0
-    ;;
-esac
+if [ "$REMOVE" != true ]; then
+  echo >&2 "Would remove pages: ${blank[*]}"
+  exit 0
+fi
 
 status=0
 qpdf "$IN" --replace-input --pages . "$(IFS=,; echo "${kept[*]}")" -- || status=$?

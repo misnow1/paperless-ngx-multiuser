@@ -48,7 +48,7 @@ You can see what the script would remove before you import a file, or for files 
 3. Run this command. Replace the two paths and the image.
 
 ```sh
-docker run --rm --network none \
+docker run --rm --init --network none \
   --mount type=bind,src=/path/to/pdfs,dst=/in,readonly \
   --mount type=bind,src=/path/to/remove-blank-pages.sh,dst=/blank.sh,readonly \
   --entrypoint find <image> /in -type f -iname '*.pdf' -exec bash -c '
@@ -58,11 +58,11 @@ docker run --rm --network none \
 grep -c '^== ' blank-pages.txt
 ```
 
-The last line shows the number of files that the command checked. A result of 0 means that the folder has no PDF. To see only the results, run `grep -E '^== |Would remove|FAILED' blank-pages.txt`.
+The last line shows the number of files that the command checked. A result of 0 means that the folder has no PDF. To see only the results, run `grep -E '^== |Would remove|cannot be measured|Each page is blank|FAILED' blank-pages.txt`.
 
 Keep both mounts read-only. Do not set `REMOVE_BLANK_PAGES`. Run `remove-blank-pages.sh` and not `pre-consume.sh`, which also decrypts files and extracts attachments.
 
-To check only some files, copy them to a folder and give that folder as `src`. Paperless stores its originals in `media/documents/originals`. If `media` is a named volume, Docker 26 or later can mount that folder. Use `--mount type=volume,src=<volume>,dst=/in,volume-subpath=documents/originals,readonly`.
+To check only some files, copy them to a folder and give that folder as `src`. To get one document from Paperless, download the original file from its page in the web interface. Paperless stores its originals in `media/documents/originals`. If `media` is a named volume, Docker 26 or later can mount that folder. Use `--mount type=volume,src=<volume>,dst=/in,volume-subpath=documents/originals,readonly`.
 
 Read the result with these limits:
 
