@@ -9,9 +9,22 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below |
 | `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
-| `remove-blank-pages.sh` | Removes pages that have little ink. Does not change a PDF whose pages are all blank |
+| `remove-blank-pages.sh` | Removes blank pages from a PDF |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
+
+### Blank pages
+
+`remove-blank-pages.sh` removes a page only when all of these are true:
+
+- Ghostscript measures the page without an error or a notice.
+- The ink of the page is 0.5 or less.
+- The page has no text. Text from OCR counts.
+- The page has no annotation other than a link.
+
+The script keeps the page when a check fails. A damaged PDF can thus keep all its blank pages.
+
+The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does.
 
 To use the scripts:
 
