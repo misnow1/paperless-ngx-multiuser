@@ -57,6 +57,7 @@ When the user is not there, the agent does not take the action. It says in the p
 - The change meets the acceptance criteria, or the part of the ticket that the pull request names.
 - `make check` passes **(enforced)**.
 - `make python-test` passes **(enforced)**.
+- `make stack-test` passes. CI runs it on each pull request.
 - The `shellcheck` and `gitleaks` jobs of CI pass **(enforced)**. `make check` includes shellcheck. Run `make gitleaks` for the scan.
 - You ran the real command, or you say in the pull request why you did not.
 - The same pull request updates the docs that describe the change: the README, `docs/`, ADRs, `GLOSSARY.md`, this file, comments and help text.
@@ -95,6 +96,7 @@ Run the STE linter of the skill on each changed Markdown file: `python3 <skill d
 - Keep tests off the network, the real config and the real data. Use a temporary folder.
 - Do not weaken or delete a test to make a change pass. If the expected behaviour changed, say so in the pull request.
 - `make python-test` runs pytest in Docker with a coverage report and no minimum.
+- `make stack-test` runs the tests in `stack/` against a throwaway Paperless stack.
 
 ## Repeatable changes
 

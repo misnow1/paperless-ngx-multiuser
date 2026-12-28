@@ -1,5 +1,6 @@
 # The Paperless-ngx image that production runs, pinned by tag and digest. It has Ghostscript, qpdf,
 # poppler and the pikepdf that the scripts use. Change it together with the production upgrade.
+# The throwaway stack in stack/ also reads the FROM line.
 # The image has uv 0.13.10 and CI has 0.14.0. uv 0.13.10 installs a lockfile that 0.14.0 wrote.
 FROM ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517
 # The image default starts Paperless.
