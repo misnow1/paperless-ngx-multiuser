@@ -41,9 +41,15 @@ class Paperless:
         self._made.append(path)
         return path
 
-    def pre_consume(self, document: Path) -> subprocess.CompletedProcess[bytes]:
+    def pre_consume(
+        self, document: Path, tools: Path | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run the wrapper. A program in `tools` replaces the one of the image."""
+        path = script_path()
+        if tools:
+            path = f"{tools}{os.pathsep}{path}"
         env = {
-            "PATH": script_path(),
+            "PATH": path,
             "LANG": "C.UTF-8",
             "DOCUMENT_WORKING_PATH": str(document),
         }

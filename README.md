@@ -13,24 +13,27 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
 
-### Blank pages
-
-`remove-blank-pages.sh` removes a page only when all of these are true:
-
-- Ghostscript measures the page without an error or a notice.
-- The ink of the page is 0.5 or less.
-- The page has no text. Text from OCR counts.
-- The page has no annotation other than a link.
-
-The script keeps the page when a check fails. A damaged PDF can thus keep all its blank pages.
-
-The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does.
-
 To use the scripts:
 
 - Mount them in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
 - Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
 - Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
+
+### Blank pages
+
+`remove-blank-pages.sh` removes a page only when all of these are true:
+
+- Ghostscript measures the page without an error or a notice.
+- The ink of the page is 0.5 or less, on the full page and on the cropped page. Ink is the sum of the four CMYK values that Ghostscript reports.
+- The page has no text. Text from an OCR layer counts.
+- The page has no annotation other than a link.
+- OCR finds no letter or digit on the page. It runs only when the other checks find nothing.
+
+The script keeps the page when a check fails. It removes no page from a file that has a page it cannot measure. A damaged PDF can thus keep all its blank pages.
+
+The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does.
+
+The script can still remove a page that has content. Examples are a signature or a small drawing without text, and content in a layer that is off. The OCR uses the English model. A blank back side that shows the text of the front can stay.
 
 ## Development
 

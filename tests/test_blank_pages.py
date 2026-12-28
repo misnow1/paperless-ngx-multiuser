@@ -1,5 +1,6 @@
 """Blank-page removal never loses a real page. The PDFs are made for each run."""
 
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from tests.test_pre_consume import BLANK, INKED, make_pdf, page_widths
 # The page under test is the middle one, between two pages with a lot of ink.
 WIDTHS = [500, 510, 520]
 WITHOUT_MIDDLE = [500, 520]
+# Page 2 as the JPEG that a scanner makes. A 510x700 pt page is 2125x2917 pixels at 300 dpi.
+RENDER_PAGE_2 = "gs -q -o - -dFirstPage=2 -dLastPage=2 -sDEVICE=jpeggray -r300".split()
 
 
 def three_pages(middle: tuple[int, int] | None = BLANK) -> pikepdf.Pdf:
@@ -186,3 +189,113 @@ def test_a_qpdf_error_fails_the_import(paperless: Paperless, tmp_path: Path) -> 
 
     assert result.returncode != 0
     assert document.read_bytes() == before
+
+
+def test_a_scanned_line_of_text_is_kept(paperless: Paperless, tmp_path: Path) -> None:
+    """A scan is an image with no text layer, so only OCR can find its text."""
+    typed = tmp_path / "typed.pdf"
+    pdf = three_pages()
+    add_text(pdf, 0)
+    pdf.save(typed)
+    image = pikepdf.Stream(
+        pdf,
+        subprocess.run(
+            [*RENDER_PAGE_2, str(typed)],
+            check=True,
+            capture_output=True,
+        ).stdout,
+        Type=Name.XObject,
+        Subtype=Name.Image,
+        Width=2125,
+        Height=2917,
+        ColorSpace=Name.DeviceGray,
+        BitsPerComponent=8,
+        Filter=Name.DCTDecode,
+    )
+    page = pdf.pages[1].obj
+    page.Resources = Dictionary(XObject=Dictionary(Im0=pdf.make_indirect(image)))
+    page.Contents = pdf.make_stream(b"q 510 0 0 700 0 0 cm /Im0 Do Q")
+    document = tmp_path / "scanned.pdf"
+    pdf.save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert page_widths(document) == WIDTHS
+    assert b"and OCR text: page kept" in result.stderr
+
+
+def test_a_cropped_page_is_measured_on_its_visible_area(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    document = tmp_path / "cropped.pdf"
+    pdf = three_pages()
+    page = pdf.pages[1].obj
+    # A mark of about 0.06 ink on the full page, and about 30 on the visible area.
+    page.MediaBox = Array([0, 0, 5000, 7000])
+    page.CropBox = Array([0, 0, 200, 300])
+    page.Contents = pdf.make_stream(b"0 g 10 10 100 200 re f")
+    pdf.save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert len(page_widths(document)) == 3
+
+
+def test_an_unmeasurable_page_stops_each_removal(paperless: Paperless, tmp_path: Path) -> None:
+    document = tmp_path / "mixed.pdf"
+    pdf = make_pdf([(500, INKED), (510, BLANK), (520, INKED)])
+    pdf.pages[2].obj.Contents = Name.Wrong
+    pdf.save(document)
+    before = document.read_bytes()
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert document.read_bytes() == before
+    assert b"No page removed" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("tool", "check"),
+    [("pdftotext", "text"), ("tesseract", "OCR"), ("python3", "annotation")],
+)
+def test_a_failed_check_keeps_the_page_and_says_so(
+    paperless: Paperless, tmp_path: Path, tool: str, check: str
+) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / tool).write_text("#!/bin/sh\nexit 1\n")
+    (tools / tool).chmod(0o755)
+    document = tmp_path / "unchecked.pdf"
+    three_pages().save(document)
+
+    result = paperless.pre_consume(document, tools=tools)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert page_widths(document) == WIDTHS
+    assert f"Page 2: the {check} check failed: page kept".encode() in result.stderr
+
+
+def test_the_log_names_the_removed_pages(paperless: Paperless, tmp_path: Path) -> None:
+    document = tmp_path / "logged.pdf"
+    three_pages().save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"Removed pages: 2" in result.stderr
+
+
+def test_the_log_of_an_all_blank_pdf_reports_no_removal(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    document = tmp_path / "all-blank.pdf"
+    make_pdf([(500, BLANK), (510, BLANK)]).save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"Each page is blank: no page removed" in result.stderr
+    assert b"Removed pages" not in result.stderr
