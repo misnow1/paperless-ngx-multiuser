@@ -2,7 +2,8 @@
 # Remove blank pages from a PDF. Paperless stores the result as the original, so a removed page is
 # lost. A page is removed only when each check shows that it is blank. A failed check keeps it.
 set -e -o pipefail
-export LC_ALL=C
+# Ghostscript cannot open a file name that is not ASCII in the plain C locale.
+export LC_ALL=C.UTF-8
 
 IN="$DOCUMENT_WORKING_PATH"
 

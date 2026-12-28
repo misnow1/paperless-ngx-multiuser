@@ -306,3 +306,13 @@ def test_the_log_of_an_all_blank_pdf_reports_no_removal(
     assert result.returncode == 0, result.stderr.decode()
     assert b"Each page is blank: no page removed" in result.stderr
     assert b"Removed pages" not in result.stderr
+
+
+def test_a_name_that_is_not_ascii_has_no_effect(paperless: Paperless, tmp_path: Path) -> None:
+    document = tmp_path / "Müller Überweisung.pdf"
+    three_pages().save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert page_widths(document) == WITHOUT_MIDDLE
