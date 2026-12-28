@@ -189,7 +189,10 @@ def clean(name: str) -> None:
     """Remove a stack that a killed run left behind. It refuses every other project."""
     if not NAME.fullmatch(name):
         raise ValueError(f"{name!r} is not a test stack: give a {PREFIX}<hex> name")
-    remove(name, dict.fromkeys(VARIABLES, "unused"), Path(tempfile.gettempdir()) / name)
+    folder = Path(tempfile.gettempdir()) / name
+    # Compose reads a value that is not a path as the name of a volume, and then rejects the file.
+    variables = dict.fromkeys(VARIABLES, "unused") | {"SCRIPTS_DIR": str(folder / "scripts")}
+    remove(name, variables, folder)
 
 
 if __name__ == "__main__":
