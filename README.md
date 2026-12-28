@@ -121,6 +121,68 @@ Read the result with these limits:
 
 A new scan that you did not import is the better test.
 
+## Access policy
+
+[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and adds what is missing. The policy is at the top of the file.
+
+Now the policy has one group, `Family`:
+
+| Kind | `Family` can |
+|---|---|
+| Tags, correspondents and document types | View, add and change |
+| Documents, notes, saved views, custom fields, storage paths and groups | View |
+| UI settings | View, add and change |
+
+A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
+
+### Set up
+
+1. Install [uv](https://docs.astral.sh/uv/). The script needs Python 3.14, and uv gets it.
+2. Copy [policy/local.example.toml](policy/local.example.toml) to `policy/local.toml`. Write the user names of the members in it. Git ignores this file.
+3. Make the users in Paperless. The tool does not make users.
+4. Sign in to Paperless as a superuser, and copy the API token from your profile.
+5. Set the address and the token in your shell. The first command waits for you to paste the token, and keeps it out of the shell history.
+
+```sh
+read -rs PAPERLESS_TOKEN
+export PAPERLESS_TOKEN
+export PAPERLESS_URL=https://paperless.example.com
+```
+
+Use an `https` address. With `http`, the token crosses the network as plain text.
+
+### Run
+
+```sh
+policy/paperless_policy.py          # check: print the differences, and change nothing
+policy/paperless_policy.py apply    # add what is missing
+```
+
+Run the script by its path, or with `uv run --script`. Do not run it with `python3`. Give `--local FILE` to use another local file.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | No differences |
+| 1 | Differences are left |
+| 2 | The tool cannot run |
+
+### What `apply` does not change
+
+The tool only adds access. It never deletes an object, removes a grant or changes an owner.
+
+`check` also reports a permission or a member of `Family` that the policy does not list. `apply` leaves it. Remove it in Paperless, or add it to the policy.
+
+While such access is there, `apply` does not do some fixes, and says that they are blocked:
+
+- With an extra permission, it adds no member, because the member would get that permission.
+- With an extra member, it adds no permission to the group, because that member would get it.
+
+These limits apply:
+
+- `apply` sends a full list to Paperless, such as the groups of a user. A change that someone makes to that list at the same time can be lost.
+- The tool does not see the accounts `consumer` and `AnonymousUser`, because Paperless does not list them.
+- The tool does not check the permissions that a user holds directly or through another group.
+
 ## Development
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](https://docs.astral.sh/uv/). The tests and the secret scan also need Docker.
@@ -128,8 +190,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 | Command | Function |
 |---|---|
 | `make check` | Runs all static checks, which include shellcheck |
-| `make python-test` | Runs the tests of the scripts inside the Paperless image |
-| `make stack-test` | Tests an import, and the cleanup, in a throwaway Paperless stack |
+| `make python-test` | Runs the tests of the scripts and the policy tool inside the Paperless image |
+| `make stack-test` | Tests an import, the policy tool and the cleanup in a throwaway Paperless stack |
 | `make stack-clean NAME=paperless-test-<hex>` | Removes a test stack that a killed run left behind |
 | `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
 | `make gitleaks` | Scans the git history for secrets |
@@ -139,7 +201,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The same suite also runs the policy tool against a small server in the test container. These tests cover bad input and bad replies.
+
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

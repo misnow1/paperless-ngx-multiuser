@@ -1,6 +1,9 @@
 # The PDF passwords. This repository is public.
 passwords.txt
 
+# The members of the access policy. This repository is public.
+policy/local.toml
+
 # The folders of the test stacks. They hold generated passwords and copies of the scripts.
 .stack/
 

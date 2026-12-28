@@ -22,30 +22,61 @@ def owner_workflow(name: str, path: str, owner: int, order: int) -> dict[str, An
     }
 
 
-def basic_auth(password: str) -> str:
-    """Return the header value for the admin. The token endpoint allows only 5 calls a minute."""
-    return "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()
+def basic_auth(password: str, user: str = "admin") -> str:
+    """Return the header value for a user. The token endpoint allows only 5 calls a minute."""
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
 class Api:
-    def __init__(self, url: str, password: str) -> None:
+    def __init__(self, url: str, password: str, user: str = "admin") -> None:
         self._url = url
         self._headers = {
-            "Authorization": basic_auth(password),
+            "Authorization": basic_auth(password, user),
             "Accept": "application/json; version=10",
             "Content-Type": "application/json",
         }
 
-    def _call(self, path: str, body: dict[str, Any] | None = None) -> bytes:
+    def _call(
+        self, path: str, body: dict[str, Any] | None = None, method: str | None = None
+    ) -> bytes:
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self._url + path, data=data, headers=self._headers)
+        request = urllib.request.Request(
+            self._url + path, data=data, headers=self._headers, method=method
+        )
         with urllib.request.urlopen(request, timeout=60) as response:
             content: bytes = response.read()
         return content
 
-    def add_user(self, name: str) -> int:
-        user = {"username": name, "password": secrets.token_hex(16), "is_active": True}
+    def add_user(self, name: str, password: str | None = None, **fields: Any) -> int:
+        password = password or secrets.token_hex(16)
+        user = {"username": name, "password": password, "is_active": True} | fields
         return int(json.loads(self._call("/api/users/", user))["id"])
+
+    def add_group(self, name: str, permissions: list[str]) -> int:
+        group = {"name": name, "permissions": permissions}
+        return int(json.loads(self._call("/api/groups/", group))["id"])
+
+    def groups(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = json.loads(self._call("/api/groups/?page_size=1000"))[
+            "results"
+        ]
+        return results
+
+    def users(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = json.loads(self._call("/api/users/?page_size=1000"))[
+            "results"
+        ]
+        return results
+
+    def new_token(self) -> str:
+        """Return a new API token for the user of this client."""
+        return str(json.loads(self._call("/api/profile/generate_auth_token/", {})))
+
+    def save_ui_settings(self, settings: dict[str, Any]) -> None:
+        self._call("/api/ui_settings/", {"settings": settings})
+
+    def delete(self, path: str) -> None:
+        self._call(path, method="DELETE")
 
     def add_owner_workflow(self, name: str, path: str, owner: int, order: int) -> None:
         self._call("/api/workflows/", owner_workflow(name, path, owner, order))
