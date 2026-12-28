@@ -1,48 +1,175 @@
-"""PDF attachments become files in the consume folder."""
+"""PDF attachments become files beside their PDF, in the consume folder of the user."""
 
 import secrets
+import subprocess
 from pathlib import Path
 
 import pikepdf
+import pytest
 
-from tests.conftest import Paperless
+from tests.conftest import CONSUME, Paperless
 from tests.test_pre_consume import INKED, make_pdf
 from tests.test_unlock import broken_pikepdf
 
+DATA = b"%PDF-1.7 attached\n"
 
-def test_only_a_pdf_attachment_is_extracted(paperless: Paperless, tmp_path: Path) -> None:
-    attachment = tmp_path / "attachment.pdf"
-    make_pdf([(400, INKED)]).save(attachment)
-    name = f"{secrets.token_hex(8)}.pdf"
+
+def carrier(tmp_path: Path, attachments: dict[str, bytes]) -> Path:
+    """Return a new PDF with a file for each name in `attachments`."""
     document = tmp_path / "carrier.pdf"
     pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, attachment.read_bytes(), filename=name)
-    other = f"{secrets.token_hex(8)}.txt"
-    pdf.attachments[other] = pikepdf.AttachedFileSpec(pdf, b"text\n", filename=other)
+    for name, data in attachments.items():
+        pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, data, filename=name)
     pdf.save(document)
-    # Issue #6 moves attachments out of the root of the consume folder. It changes this path.
-    extracted = paperless.consumed(name)
-    skipped = paperless.consumed(other)
+    return document
 
-    result = paperless.pre_consume(document)
 
+def files(folder: Path) -> dict[str, bytes]:
+    """Return each file below `folder`, hidden ones also."""
+    found = (path for path in folder.rglob("*") if path.is_file())
+    return {str(path.relative_to(folder)): path.read_bytes() for path in found}
+
+
+def run(
+    paperless: Paperless, document: Path, source: Path | None, tools: Path | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the scripts. An attachment problem never fails the import."""
+    result = paperless.pre_consume(document, source=source, tools=tools)
     assert result.returncode == 0, result.stderr.decode()
-    assert extracted.read_bytes() == attachment.read_bytes()
-    assert not skipped.exists()
+    return result
+
+
+def test_only_a_pdf_attachment_is_extracted(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"invoice.pdf": DATA, "notes.txt": b"text\n"})
+
+    run(paperless, document, folder / "scan.pdf")
+
+    assert files(CONSUME) == {"alice/invoice.pdf": DATA}
+
+
+def test_a_subfolder_of_the_user_keeps_its_attachments(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    folder = paperless.user_folder() / "taxes"
+    folder.mkdir()
+    document = carrier(tmp_path, {"invoice.pdf": DATA})
+
+    run(paperless, document, folder / "scan.pdf")
+
+    assert files(CONSUME) == {"alice/taxes/invoice.pdf": DATA}
+
+
+@pytest.mark.parametrize(
+    ("name", "saved"),
+    [
+        ("../x.pdf", "x.pdf"),
+        ("{tmp}/x.pdf", "x.pdf"),
+        ("..\\x.pdf", "x.pdf"),
+        ("._x.pdf", "_x.pdf"),
+    ],
+)
+def test_only_the_base_name_is_used(
+    paperless: Paperless, tmp_path: Path, name: str, saved: str
+) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {name.format(tmp=tmp_path): DATA})
+
+    run(paperless, document, folder / "scan.pdf")
+
+    assert files(CONSUME) == {f"alice/{saved}": DATA}
+    assert not (tmp_path / "x.pdf").exists()
+
+
+def test_an_attachment_never_overwrites_a_file(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    (folder / "x.pdf").write_bytes(b"first")
+    document = carrier(tmp_path, {"a/x.pdf": DATA + b"a", "b/x.pdf": DATA + b"b"})
+
+    run(paperless, document, folder / "scan.pdf")
+
+    assert files(folder) == {"x.pdf": b"first", "x (1).pdf": DATA + b"a", "x (2).pdf": DATA + b"b"}
+
+
+def test_a_file_that_is_already_there_is_not_copied(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    (folder / "x.pdf").write_bytes(DATA)
+    document = carrier(tmp_path, {"x.pdf": DATA})
+
+    result = run(paperless, document, folder / "scan.pdf")
+
+    assert files(folder) == {"x.pdf": DATA}
+    assert b"already there" in result.stdout
+
+
+def test_a_name_that_is_too_long_leaves_no_file(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"a" * 256 + ".pdf": DATA, "good.pdf": DATA})
+
+    result = run(paperless, document, folder / "scan.pdf")
+
+    assert files(folder) == {"good.pdf": DATA}
+    assert b"File name too long" in result.stdout
+
+
+def test_a_failed_rename_leaves_no_file(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"x.pdf": DATA})
+    tools = broken_pikepdf(tmp_path, "replace", module="os")
+
+    result = run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {}
+    assert b"broken for the test" in result.stdout
+
+
+def test_a_name_cannot_add_a_line_to_the_log(paperless: Paperless, tmp_path: Path) -> None:
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"a\nforged.pdf": DATA, "b\nforged.txt": b"text\n"})
+
+    result = run(paperless, document, folder / "scan.pdf")
+
+    assert files(folder) == {"aforged.pdf": DATA}
+    log = (result.stdout + result.stderr).decode()
+    assert not [line for line in log.splitlines() if line.startswith("forged")]
+
+
+@pytest.mark.parametrize("where", ["consume root", "scratch", "sibling folder", "not set"])
+def test_a_source_without_a_user_folder_extracts_nothing(
+    paperless: Paperless, tmp_path: Path, where: str
+) -> None:
+    name = f"{secrets.token_hex(8)}.pdf"
+    document = carrier(tmp_path, {name: DATA})
+    source = None
+    if where == "consume root":
+        source = CONSUME / "scan.pdf"
+    elif where == "scratch":
+        source = tmp_path / "scan.pdf"
+    elif where == "sibling folder":
+        source = paperless.folder(CONSUME.with_name("consume-other")) / "scan.pdf"
+    before = sorted(tmp_path.rglob("*.pdf"))
+
+    result = run(paperless, document, source)
+
+    assert f"not extracted: {name}: the source is not in a user folder".encode() in result.stdout
+    assert files(CONSUME) == {}
+    assert sorted(tmp_path.rglob("*.pdf")) == before
+    if where == "sibling folder":
+        assert files(CONSUME.with_name("consume-other")) == {}
 
 
 def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_path: Path) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
+    folder = paperless.user_folder()
     document = tmp_path / "carrier.pdf"
     pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    del pdf.attachments[name].obj["/EF"]
+    for name in ("a-broken.pdf", "b-good.pdf"):
+        pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, DATA, filename=name)
+    del pdf.attachments["a-broken.pdf"].obj["/EF"]
     pdf.save(document)
-    paperless.consumed(name)
 
-    result = paperless.pre_consume(document)
+    result = run(paperless, document, folder / "scan.pdf")
 
-    assert result.returncode == 0, result.stderr.decode()
+    assert files(folder) == {"b-good.pdf": DATA}
     assert b"error " in result.stdout
     assert b"/EF" in result.stdout
 
@@ -50,14 +177,11 @@ def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_
 def test_an_error_between_attachments_does_not_fail_the_import(
     paperless: Paperless, tmp_path: Path
 ) -> None:
-    name = f"{secrets.token_hex(8)}.pdf"
-    document = tmp_path / "carrier.pdf"
-    pdf = make_pdf([(500, INKED)])
-    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
-    pdf.save(document)
-
+    folder = paperless.user_folder()
+    document = carrier(tmp_path, {"x.pdf": DATA})
     tools = broken_pikepdf(tmp_path, "AttachedFileSpec.filename")
-    result = paperless.pre_consume(document, tools=tools)
 
-    assert result.returncode == 0, result.stderr.decode()
-    assert "cannot extract the attachments: broken for the test" in result.stderr.decode()
+    result = run(paperless, document, folder / "scan.pdf", tools=tools)
+
+    assert files(folder) == {}
+    assert b"error 'x.pdf': broken for the test" in result.stdout

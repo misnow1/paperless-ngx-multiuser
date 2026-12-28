@@ -56,8 +56,10 @@ def locked_pdf(path: Path, user: str) -> bytes:
     return path.read_bytes()
 
 
-def broken_pikepdf(tmp_path: Path, member: str) -> Path:
+def broken_pikepdf(tmp_path: Path, member: str, module: str = "pikepdf") -> Path:
     """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
+
+    Another `module` makes a failure that is not in pikepdf, such as a failed rename.
 
     No file that the tests can make fails there each time.
     """
@@ -65,10 +67,10 @@ def broken_pikepdf(tmp_path: Path, member: str) -> Path:
     tools.mkdir()
     (tools / "broken.py").write_text(
         "import runpy, sys\n"
-        "import pikepdf\n"
+        "import os, pikepdf\n"
         "def fail(*args, **kwargs):\n"
         "    raise pikepdf.PdfError('broken for the test')\n"
-        f"pikepdf.{member} = {'property(fail)' if member.endswith('filename') else 'fail'}\n"
+        f"{module}.{member} = {'property(fail)' if member.endswith('filename') else 'fail'}\n"
         "sys.argv = sys.argv[1:]\n"
         "runpy.run_path(sys.argv[0], run_name='__main__')\n"
     )

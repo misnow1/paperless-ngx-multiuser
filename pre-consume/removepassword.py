@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 
+import itertools
 import os
+import secrets
 import sys
+from pathlib import Path
 
 import pikepdf
 
@@ -101,23 +104,79 @@ def decrypt(file_path: str) -> None:
         print("not encrypted")
 
 
-def extract_pdf_attachments(file_path: str) -> None:
+def target_folder(source: str | None) -> Path | None:
+    """Return the folder of the file being consumed, if that is a folder of a user."""
+    if not source:
+        return None
+    folder = Path(source).resolve().parent
+    root = Path(CONSUME_PATH).resolve()
+    if folder == root or not folder.is_relative_to(root):
+        return None
+    return folder
+
+
+def safe_name(filename: str) -> str:
+    """Return the base name of an attachment name. It cannot name a hidden file or a path."""
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    # The log has one line for each message, so a name must not have a line break.
+    return "".join(c for c in base if c.isprintable()).lstrip(".")
+
+
+def reserve_name(folder: Path, name: str, data: bytes) -> Path | None:
+    """Make an empty file with a free name. Return None when a file has the name and the data."""
+    stem, suffix = os.path.splitext(name)
+    for number in itertools.count():
+        target = folder / (f"{stem} ({number}){suffix}" if number else name)
+        try:
+            target.open("xb").close()
+        except FileExistsError:
+            if target.is_file() and target.read_bytes() == data:
+                print("already there: ", target)
+                return None
+            continue
+        return target
+    raise AssertionError("unreachable")
+
+
+def save_attachment(folder: Path, name: str, data: bytes) -> None:
+    """Save the data under a free name. It never overwrites a file."""
+    # Paperless ignores a `._` name and an empty file, so it never reads a half-written file.
+    partial = folder / f"._{secrets.token_hex(16)}.pdf"
+    target = None
+    try:
+        with partial.open("xb") as file:
+            file.write(data)
+        target = reserve_name(folder, name, data)
+        if target:
+            os.replace(partial, target)
+            print("saved: ", target)
+    except BaseException:
+        if target:
+            target.unlink(missing_ok=True)
+        raise
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def extract_attachment(pdf: pikepdf.Pdf, key: str, folder: Path | None) -> None:
+    attachment = pdf.attachments[key]
+    name = safe_name(attachment.filename)
+    if not is_pdf(name):
+        print("skipped: ", name)
+    elif folder is None:
+        print(f"not extracted: {name}: the source is not in a user folder")
+    else:
+        save_attachment(folder, name, attachment.obj["/EF"]["/F"].read_bytes())
+
+
+def extract_pdf_attachments(file_path: str, folder: Path | None) -> None:
     with pikepdf.open(file_path) as pdf:
-        ats = pdf.attachments
-        for atm in ats:
-            attachment = ats[atm]
-            trg_filename = attachment.filename
-            if is_pdf(trg_filename):
-                trg_file_path = os.path.join(CONSUME_PATH, trg_filename)
-                try:
-                    with open(trg_file_path, "wb") as wb:
-                        wb.write(attachment.obj["/EF"]["/F"].read_bytes())
-                        print("saved: ", trg_file_path)
-                except Exception as error:
-                    print("error ", trg_file_path, error)
-                    continue
-            else:
-                print("skipped: ", trg_filename)
+        for key in pdf.attachments:
+            # One attachment that fails does not stop the others.
+            try:
+                extract_attachment(pdf, key, folder)
+            except Exception as error:
+                print(f"error {key!r}: {error}")
 
 
 def main() -> None:
@@ -137,7 +196,8 @@ def main() -> None:
         print("getting attachments")
         # An attachment that cannot be extracted stays in the PDF, so the import goes on.
         try:
-            extract_pdf_attachments(src_file_path)
+            folder = target_folder(os.environ.get("DOCUMENT_SOURCE_PATH"))
+            extract_pdf_attachments(src_file_path, folder)
         except Exception as error:
             print(f"cannot extract the attachments: {error}", file=sys.stderr)
     else:
