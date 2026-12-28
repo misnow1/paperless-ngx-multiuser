@@ -23,3 +23,5 @@ def test_import_runs_the_scripts_and_assigns_the_owner(stack: Stack, tmp_path: P
     with pikepdf.open(original) as pdf:
         assert not pdf.is_encrypted
     assert page_widths(original) == [500, 520]
+    # The README says that the log of the container shows the lines of the script.
+    assert b"Removed pages: 2" in stack.project.compose("logs", "--no-color", "webserver")

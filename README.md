@@ -9,7 +9,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below |
 | `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
-| `remove-blank-pages.sh` | Removes blank pages from a PDF |
+| `remove-blank-pages.sh` | Logs the blank pages of a PDF. Removes them only when you turn removal on |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
 
@@ -21,7 +21,11 @@ To use the scripts:
 
 ### Blank pages
 
-`remove-blank-pages.sh` removes a page only when all of these are true:
+By default, `remove-blank-pages.sh` only logs. It writes `Would remove pages:` and the page numbers, and does not change the file. To remove the pages, set `REMOVE_BLANK_PAGES=true` in the environment of the Paperless container. Then recreate the container, for example with `docker compose up -d`. A restart alone keeps the old environment.
+
+The log of the container shows the lines, and so does `data/log/paperless.log`. Paperless puts the same task ID on the line that names the file and on the lines of the script.
+
+A page is blank only when all of these are true:
 
 - Ghostscript measures the page without an error or a notice.
 - The ink of the page is 0.5 or less, on the full page and on the cropped page. Ink is the sum of the four CMYK values that Ghostscript reports.
@@ -31,9 +35,42 @@ To use the scripts:
 
 The script keeps the page when a check fails. It removes no page from a file that has a page it cannot measure. A damaged PDF can thus keep all its blank pages.
 
-The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does.
+The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does, also when the script only logs.
 
 The script can still remove a page that has content. Examples are a signature or a small drawing without text, and content in a layer that is off. OCR can also miss text, such as a single character or handwriting. The OCR uses the English model. A blank back side that shows the text of the front can stay.
+
+### Try it on files that you have
+
+You can see what the script would remove before you import a file, or for files that Paperless already has. Run this on the Docker host.
+
+1. Put the current `remove-blank-pages.sh` in a folder. An older copy has no log-only mode and changes files.
+2. Find the image of your Paperless container with `docker inspect --format '{{.Config.Image}}' <container>`.
+3. Run this command. Replace the two paths and the image.
+
+```sh
+docker run --rm --init --network none \
+  --mount type=bind,src=/path/to/pdfs,dst=/in,readonly \
+  --mount type=bind,src=/path/to/remove-blank-pages.sh,dst=/blank.sh,readonly \
+  --entrypoint find <image> /in -type f -iname '*.pdf' -exec bash -c '
+    echo "== $1"
+    DOCUMENT_WORKING_PATH="$1" bash /blank.sh 2>&1 || echo "FAILED with status $?"
+  ' _ {} \; | tee blank-pages.txt
+grep -c '^== ' blank-pages.txt
+```
+
+The last line shows the number of files that the command checked. A result of 0 means that the folder has no PDF. To see only the results, run `grep -E '^== |Would remove|cannot be measured|Each page is blank|FAILED' blank-pages.txt`.
+
+Keep both mounts read-only. Do not set `REMOVE_BLANK_PAGES`. Run `remove-blank-pages.sh` and not `pre-consume.sh`, which also decrypts files and extracts attachments.
+
+To check only some files, copy them to a folder and give that folder as `src`. To get one document from Paperless, download the original file from its page in the web interface. Paperless stores its originals in `media/documents/originals`. If `media` is a named volume, Docker 26 or later can mount that folder. Use `--mount type=volume,src=<volume>,dst=/in,volume-subpath=documents/originals,readonly`.
+
+Read the result with these limits:
+
+- Use originals, not the archive files. An archive file has an OCR text layer, so the script keeps more pages than at import.
+- An original in Paperless already went through the script that ran at its import. The old script removed most blank pages, so such a file can show nothing to remove.
+- The command does not decrypt. An encrypted file fails, or each of its pages cannot be measured.
+
+A new scan that you did not import is the better test.
 
 ## Development
 
