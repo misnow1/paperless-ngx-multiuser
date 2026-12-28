@@ -1,6 +1,7 @@
 #!/bin/bash
-# Remove blank pages from a PDF. Paperless stores the result as the original, so a removed page is
-# lost. A page is removed only when each check shows that it is blank. A failed check keeps it.
+# Find the blank pages of a PDF, and remove them when REMOVE_BLANK_PAGES is "true". Without it the
+# script only logs, and does not change the file. Paperless stores the result as the original, so a
+# removed page is lost. A page is blank only when each check shows it. A failed check keeps it.
 set -e -o pipefail
 # Ghostscript cannot open a file name that is not ASCII in the plain C locale.
 export LC_ALL=C.UTF-8
@@ -150,6 +151,17 @@ if [ "$unmeasured" -eq 1 ]; then
   echo >&2 "No page removed, because a page cannot be measured"
   exit 0
 fi
+
+case ${REMOVE_BLANK_PAGES:-false} in
+  true) ;;
+  *)
+    if [ "${REMOVE_BLANK_PAGES:-false}" != false ]; then
+      echo >&2 "REMOVE_BLANK_PAGES is not true or false: no page removed"
+    fi
+    echo >&2 "Would remove pages: ${blank[*]}"
+    exit 0
+    ;;
+esac
 
 status=0
 qpdf "$IN" --replace-input --pages . "$(IFS=,; echo "${kept[*]}")" -- || status=$?

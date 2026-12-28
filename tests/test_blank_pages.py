@@ -316,3 +316,22 @@ def test_a_name_that_is_not_ascii_has_no_effect(paperless: Paperless, tmp_path: 
 
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert page_widths(document) == WITHOUT_MIDDLE
+
+
+@pytest.mark.parametrize(
+    ("value", "warns"), [(None, False), ("false", False), ("TRUE", True), ("1", True)]
+)
+def test_only_true_removes_a_page(
+    paperless: Paperless, tmp_path: Path, value: str | None, warns: bool
+) -> None:
+    document = tmp_path / "log-only.pdf"
+    three_pages().save(document)
+    before = document.read_bytes()
+
+    result = paperless.pre_consume(document, remove=value)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert document.read_bytes() == before
+    assert b"Would remove pages: 2" in result.stderr
+    assert b"Removed pages" not in result.stderr
+    assert (b"is not true or false" in result.stderr) is warns

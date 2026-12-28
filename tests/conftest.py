@@ -42,9 +42,12 @@ class Paperless:
         return path
 
     def pre_consume(
-        self, document: Path, tools: Path | None = None
+        self, document: Path, tools: Path | None = None, remove: str | None = "true"
     ) -> subprocess.CompletedProcess[bytes]:
-        """Run the wrapper. A program in `tools` replaces the one of the image."""
+        """Run the wrapper. A program in `tools` replaces the one of the image.
+
+        `remove` is the value of REMOVE_BLANK_PAGES. None leaves the variable unset.
+        """
         path = script_path()
         if tools:
             path = f"{tools}{os.pathsep}{path}"
@@ -53,6 +56,8 @@ class Paperless:
             "LANG": "C.UTF-8",
             "DOCUMENT_WORKING_PATH": str(document),
         }
+        if remove is not None:
+            env["REMOVE_BLANK_PAGES"] = remove
         return subprocess.run(
             [str(SCRIPTS / "pre-consume.sh")],
             env=env,
