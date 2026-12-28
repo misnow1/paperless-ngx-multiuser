@@ -9,7 +9,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 |---|---|
 | `pre-consume.sh` | Runs the two scripts below |
 | `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
-| `remove-blank-pages.sh` | Removes pages that have little ink. Does not change a PDF whose pages are all blank |
+| `remove-blank-pages.sh` | Removes blank pages from a PDF |
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
 
@@ -18,6 +18,22 @@ To use the scripts:
 - Mount them in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
 - Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
 - Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
+
+### Blank pages
+
+`remove-blank-pages.sh` removes a page only when all of these are true:
+
+- Ghostscript measures the page without an error or a notice.
+- The ink of the page is 0.5 or less, on the full page and on the cropped page. Ink is the sum of the four CMYK values that Ghostscript reports.
+- The page has no text. Text from an OCR layer counts.
+- The page has no annotation other than a link.
+- OCR finds no letter or digit on the page. It runs only when the other checks find nothing.
+
+The script keeps the page when a check fails. It removes no page from a file that has a page it cannot measure. A damaged PDF can thus keep all its blank pages.
+
+The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does.
+
+The script can still remove a page that has content. Examples are a signature or a small drawing without text, and content in a layer that is off. OCR can also miss text, such as a single character or handwriting. The OCR uses the English model. A blank back side that shows the text of the front can stay.
 
 ## Development
 
@@ -35,7 +51,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 ### Tests
 
-There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
+There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
 The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 

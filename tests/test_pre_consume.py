@@ -1,4 +1,4 @@
-"""Record what the pre-consume scripts do today. The PDFs and passwords are made for each run."""
+"""The basic behaviour of the pre-consume scripts. The PDFs and passwords are made for each run."""
 
 import secrets
 from pathlib import Path
