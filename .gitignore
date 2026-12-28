@@ -1,6 +1,9 @@
 # The PDF passwords. This repository is public.
 passwords.txt
 
+# The folders of the test stacks. They hold generated passwords and copies of the scripts.
+.stack/
+
 # Python and test output
 .venv/
 __pycache__/

@@ -7,7 +7,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from collections.abc import Iterator
@@ -20,6 +19,9 @@ from stack.api import basic_auth
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = ROOT / "stack" / "compose.yml"
+# The parent of each stack folder. It is in the clone, because Docker in a VM can share the home
+# folder but not the temporary folder of the system.
+STACKS = ROOT / ".stack"
 SCRIPT_NAMES = ("pre-consume.sh", "remove-blank-pages.sh", "removepassword.py")
 PREFIX = "paperless-test-"
 NAME = re.compile(PREFIX + "[0-9a-f]+")
@@ -98,7 +100,7 @@ class Project:
 
     def __init__(self, api_deadline: float = 600) -> None:
         self.name = PREFIX + secrets.token_hex(6)
-        self.folder = Path(tempfile.gettempdir()) / self.name
+        self.folder = STACKS / self.name
         self.admin_password = secrets.token_hex(16)
         self.pdf_password = secrets.token_hex(16)
         self.url = ""
@@ -111,6 +113,7 @@ class Project:
             "SECRET_KEY": secrets.token_hex(32),
             "ADMIN_PASSWORD": self.admin_password,
         }
+        STACKS.mkdir(exist_ok=True)
         self.folder.mkdir(mode=0o700)
         try:
             self._copy_scripts()
@@ -189,7 +192,7 @@ def clean(name: str) -> None:
     """Remove a stack that a killed run left behind. It refuses every other project."""
     if not NAME.fullmatch(name):
         raise ValueError(f"{name!r} is not a test stack: give a {PREFIX}<hex> name")
-    folder = Path(tempfile.gettempdir()) / name
+    folder = STACKS / name
     # Compose reads a value that is not a path as the name of a volume, and then rejects the file.
     variables = dict.fromkeys(VARIABLES, "unused") | {"SCRIPTS_DIR": str(folder / "scripts")}
     remove(name, variables, folder)

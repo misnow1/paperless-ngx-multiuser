@@ -1,5 +1,6 @@
 .git
 .venv
+.stack
 **/.mypy_cache
 **/.ruff_cache
 **/.pytest_cache
