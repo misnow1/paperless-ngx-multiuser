@@ -15,7 +15,11 @@ from tests.test_pre_consume import BLANK, INKED, make_pdf, page_widths
 WIDTHS = [500, 510, 520]
 WITHOUT_MIDDLE = [500, 520]
 # Page 2 as the JPEG that a scanner makes. A 510x700 pt page is 2125x2917 pixels at 300 dpi.
-RENDER_PAGE_2 = "gs -q -o - -dFirstPage=2 -dLastPage=2 -sDEVICE=jpeggray -r300".split()
+RENDER_PAGE_2 = [
+    *("gs", "-q", "-o", "-"),
+    *("-dFirstPage=2", "-dLastPage=2"),
+    *("-sDEVICE=jpeggray", "-r300"),
+]
 
 
 def three_pages(middle: tuple[int, int] | None = BLANK) -> pikepdf.Pdf:
