@@ -27,13 +27,21 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 |---|---|
 | `make check` | Runs all static checks, which include shellcheck |
 | `make python-test` | Runs the tests of the scripts inside the Paperless image |
+| `make stack-test` | Tests an import, and the cleanup, in a throwaway Paperless stack |
+| `make stack-clean NAME=paperless-test-<hex>` | Removes a test stack that a killed run left behind |
 | `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
 | `make gitleaks` | Scans the git history for secrets |
 | `make hooks` | Installs the pre-commit hooks. Run it once in each clone |
 
 ### Tests
 
-The tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
+There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
+
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. Other tests check the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+
+A run that gets `kill -9` cannot clean up. To find its stack, run `docker compose ls --all`. Give its name to `make stack-clean`. That command accepts only `paperless-test-` followed by hexadecimal digits.
+
+The MariaDB and Valkey pins are in `stack/compose.yml`. Change them by hand with the production upgrade, because Dependabot does not read that folder.
 
 To change the Paperless version, change the tag and the digest in `Dockerfile.test`. Do it together with the production upgrade. Dependabot does not change them.
 
