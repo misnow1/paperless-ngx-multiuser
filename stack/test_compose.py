@@ -1,7 +1,5 @@
 """The throwaway stack removes what it makes, and touches nothing else.
 
-Its folder is in the clone, so Docker can mount it.
-
 This suite can run beside a real deployment. So a test never names a real project where a bug in
 the code under test could act on it.
 """

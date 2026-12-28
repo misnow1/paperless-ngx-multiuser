@@ -41,7 +41,7 @@ The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](sta
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 
-A run that gets `kill -9` cannot clean up. To find its stack, run `docker compose ls --all`. Give its name to `make stack-clean`. Run it in the clone that started the stack. That command accepts only `paperless-test-` followed by hexadecimal digits. A folder name in `.stack/` is also a valid `NAME`. Use it when `docker compose ls --all` does not show the stack, because the stack has no containers.
+A run that gets `kill -9` cannot clean up. To find its stack, run `docker compose ls --all`. Give its name to `make stack-clean`. Run `make stack-clean` in the clone that started the stack. The command accepts only `paperless-test-` followed by hexadecimal digits. A folder name in `.stack/` is also a valid `NAME`. Use it when `docker compose ls --all` does not show the stack, because the stack has no containers.
 
 The MariaDB and Valkey pins are in `stack/compose.yml`. Change them by hand with the production upgrade, because Dependabot does not read that folder.
 
