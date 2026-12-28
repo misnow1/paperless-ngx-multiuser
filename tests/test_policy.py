@@ -123,6 +123,12 @@ def test_a_server_that_does_not_answer_is_reported(tmp_path: Path) -> None:
 
 Reply = tuple[int, dict[str, str], bytes]
 
+UI_SETTINGS = "/api/ui_settings/"
+QUERY = "?full_perms=true&page_size=100000&page=1"
+OBJECT_LISTS = tuple(
+    f"/api/{name}/{QUERY}" for name in ("tags", "correspondents", "document_types")
+)
+
 
 @dataclass
 class Server:
@@ -169,9 +175,87 @@ def page(*results: dict[str, object], following: str | None = None) -> Reply:
     return 200, {"Content-Type": "application/json"}, json.dumps(body).encode()
 
 
+def ui_settings_reply(superuser: bool = True) -> Reply:
+    """Return the reply that says who the token belongs to."""
+    body = {"user": {"id": 1, "username": "admin", "is_superuser": superuser}}
+    return 200, {"Content-Type": "application/json"}, json.dumps(body).encode()
+
+
+def serve_lists(server: Server) -> None:
+    """Make the server answer as a Paperless with a superuser token and empty lists."""
+    server.replies[UI_SETTINGS] = ui_settings_reply()
+    for path in ("/api/groups/?page=1", "/api/users/?page=1", *OBJECT_LISTS):
+        server.replies[path] = page()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [ui_settings_reply(superuser=False), (403, {}, b'{"detail": "no permission"}')],
+)
+def test_a_token_that_is_not_from_a_superuser_is_refused(tmp_path: Path, reply: Reply) -> None:
+    with serve() as server:
+        serve_lists(server)
+        server.replies[UI_SETTINGS] = reply
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "the token must be from a superuser")
+    assert server.paths == [UI_SETTINGS]
+
+
+def shared_object(identity: int, name: str, groups: list[int]) -> dict[str, object]:
+    grants = {"users": [], "groups": groups}
+    return {"id": identity, "name": name, "permissions": {"view": grants, "change": grants}}
+
+
+def test_check_lists_the_unshared_objects_of_every_page(tmp_path: Path) -> None:
+    family = {"id": 7, "name": "Family", "permissions": []}
+    tags = "/api/tags/?full_perms=true&page_size=100000&page="
+    with serve() as server:
+        serve_lists(server)
+        server.replies["/api/groups/?page=1"] = page(family)
+        server.replies[f"{tags}1"] = page(shared_object(1, "shared", [7]), following="more")
+        server.replies[f"{tags}2"] = page(shared_object(2, "private", []))
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert result.returncode == 1, result.stderr
+    assert "tag 2 'private' lacks view and change for Family" in result.stdout
+    assert "'shared'" not in result.stdout
+
+
+def test_a_name_cannot_add_a_line_to_the_output(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_lists(server)
+        server.replies[OBJECT_LISTS[1]] = page(shared_object(3, "a\u2028no differences", []))
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert "correspondent 3 'a\\u2028no differences' lacks" in result.stdout
+    assert "no differences" not in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize(
+    "permissions",
+    [None, {}, {"view": {"groups": []}}, {"view": {"groups": []}, "change": {}}],
+)
+def test_an_object_without_its_permissions_stops_the_tool(
+    tmp_path: Path, permissions: object
+) -> None:
+    bad = {"id": 1, "name": "x", "permissions": permissions}
+    with serve() as server:
+        serve_lists(server)
+        server.replies[OBJECT_LISTS[0]] = page(bad)
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "unexpected reply")
+
+
 def test_it_does_not_follow_a_redirect(tmp_path: Path) -> None:
     with serve() as server, serve() as other:
         target = f"{other.url}/api/groups/?page=1"
+        serve_lists(server)
         server.replies["/api/groups/?page=1"] = (302, {"Location": target}, b"")
 
         result = run(write_local(tmp_path), server.url)
@@ -183,6 +267,7 @@ def test_it_does_not_follow_a_redirect(tmp_path: Path) -> None:
 def test_it_reads_every_page_without_the_next_address(tmp_path: Path) -> None:
     alice = {"id": 3, "username": "alice", "groups": []}
     with serve() as server:
+        serve_lists(server)
         server.replies["/api/groups/?page=1"] = page(following="http://wrong.invalid/?page=2")
         server.replies["/api/groups/?page=2"] = page()
         server.replies["/api/users/?page=1"] = page(following="http://wrong.invalid/?page=2")
@@ -206,6 +291,7 @@ def test_it_reads_every_page_without_the_next_address(tmp_path: Path) -> None:
 )
 def test_a_bad_reply_stops_the_tool(tmp_path: Path, reply: Reply, message: str) -> None:
     with serve() as server:
+        serve_lists(server)
         server.replies["/api/groups/?page=1"] = reply
 
         result = run(write_local(tmp_path), server.url)

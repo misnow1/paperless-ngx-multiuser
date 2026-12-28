@@ -135,12 +135,16 @@ Now the policy has one group, `Family`:
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
 
+The policy also shares each tag, correspondent and document type. `apply` gives `Family` view and change on each one, and keeps its owner and its other grants. Documents stay private.
+
+Each member then sees all the names, also names that only private documents use.
+
 ### Set up
 
 1. Install [uv](https://docs.astral.sh/uv/). The script needs Python 3.14, and uv gets it.
 2. Copy [policy/local.example.toml](policy/local.example.toml) to `policy/local.toml`. Write the user names of the members in it. Git ignores this file.
 3. Make the users in Paperless. The tool does not make users.
-4. Sign in to Paperless as a superuser, and copy the API token from your profile.
+4. Sign in to Paperless as a superuser, and copy the API token from your profile. The tool refuses the token of a user who is not a superuser. Such a user does not see all objects.
 5. Set the address and the token in your shell. The first command waits for you to paste the token, and keeps it out of the shell history.
 
 ```sh
@@ -166,6 +170,33 @@ Run the script by its path, or with `uv run --script`. Do not run it with `pytho
 | 1 | Differences are left |
 | 2 | The tool cannot run |
 
+### Before you apply
+
+Paperless uses a tag, correspondent or document type on the new documents of each user who can view it. Sharing therefore changes what happens to later imports:
+
+- An inbox tag of one user also goes on the documents of the other members.
+- A matching rule of one user also matches the documents of the other members.
+- Two users can have objects with the same name. A match can then pick the object of another member.
+
+A workflow can act on these matches. It can thus give other users access to a private document, or send it out of Paperless.
+
+Sharing also affects documents that are already there. A member can set the parent of a shared tag. Paperless then adds the parent to each document with that tag, also to the private documents of other users. This change can start a workflow for updated documents.
+
+Run `check`, and review each object that it lists. Look at its inbox setting and its matching rule. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook.
+
+A member can change a shared object later, also its matching rule. One review is therefore not enough.
+
+### Share new objects
+
+A new tag, correspondent or document type is private to its creator. Run `apply` again to share it. A user can also share new objects when they make them:
+
+1. In the web interface, go to **Settings > Permissions > Default Permissions**.
+2. Under **Default View Permissions**, select `Family` in **Groups**.
+3. Under **Default Edit Permissions**, select `Family` in **Groups**.
+4. Save the settings.
+
+This setting does not apply to documents. It does apply to other objects that the user makes in the web interface, such as mail rules.
+
 ### What `apply` does not change
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
@@ -176,6 +207,7 @@ While such access is there, `apply` does not do some fixes, and says that they a
 
 - With an extra permission, it adds no member, because the member would get that permission.
 - With an extra member, it adds no permission to the group, because that member would get it.
+- With an extra member, it shares no object, because that member would get access to it.
 
 These limits apply:
 

@@ -7,12 +7,14 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 
 from stack.api import Api
 from stack.compose import ROOT
 from stack.conftest import Stack
+from tests.test_pre_consume import INKED, make_pdf
 
 SCRIPT = ROOT / "policy" / "paperless_policy.py"
 # The permissions that the policy gives `Family`. This list is apart from the one in the tool, so
@@ -39,6 +41,8 @@ PERMISSIONS = sorted(
         "view_uisettings",
     ]
 )
+# The kinds of objects that the policy shares: the name in the API, and the name in the output.
+SHARED = (("tags", "tag"), ("correspondents", "correspondent"), ("document_types", "document type"))
 
 
 class Family:
@@ -62,6 +66,15 @@ class Family:
         identity = self.api.add_group(name, permissions)
         self.made.append(f"/api/groups/{identity}/")
         return identity
+
+    def add_object(self, kind: str, **fields: Any) -> tuple[int, str]:
+        name = f"shared-{secrets.token_hex(4)}"
+        identity = self.api.add_object(kind, name, **fields)
+        self.made.append(f"/api/{kind}/{identity}/")
+        return identity, name
+
+    def as_member(self, name: str) -> Api:
+        return Api(self.url, self.password, name)
 
     def list_members(self, *names: str) -> None:
         self.local.write_text(f"members = [{', '.join(repr(name) for name in names)}]\n")
@@ -92,7 +105,9 @@ class Family:
             self.api.delete(f"/api/groups/{group['id']}/")
         # A test can make `Family` itself, so its path can be gone.
         gone = f"/api/groups/{group['id']}/" if group else None
-        for path in self.made:
+        # Newest first: the delete of a parent tag also deletes its child, and objects go
+        # before their owners.
+        for path in reversed(self.made):
             if path != gone:
                 self.api.delete(path)
 
@@ -206,6 +221,155 @@ def test_a_member_can_save_their_settings_and_list_the_groups(family: Family) ->
     member.save_ui_settings({"permissions": {"default_view_groups": []}})
 
     assert "Family" in [group["name"] for group in member.groups()]
+
+
+def grants(found: dict[str, Any], action: str) -> tuple[set[int], set[int]]:
+    entry = found["permissions"][action]
+    return set(entry["users"]), set(entry["groups"])
+
+
+def test_apply_shares_each_object(family: Family) -> None:
+    family.list_members()
+    made = [(kind, label, *family.add_object(kind)) for kind, label in SHARED]
+    child = family.add_object("tags", parent=made[0][2])
+    made.append(("tags", "tag", *child))
+
+    before = family.run("check")
+    assert before.returncode == 1, before.stderr
+    assert "group Family is missing" in before.stdout
+    for _, label, identity, name in made:
+        assert f"{label} {identity} {name!r} lacks view and change for Family" in before.stdout
+    for kind, _, identity, _ in made:
+        assert grants(family.api.get_object(kind, identity), "view") == (set(), set())
+
+    applied = family.run("apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    group = family.group()
+    assert group is not None
+    for kind, _, identity, _ in made:
+        found = family.api.get_object(kind, identity)
+        assert grants(found, "view") == (set(), {group["id"]})
+        assert grants(found, "change") == (set(), {group["id"]})
+
+    after = family.run("check")
+    assert (after.returncode, after.stdout) == (0, "no differences\n")
+
+
+def test_apply_keeps_owners_and_grants(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    other = family.add_group(f"other-{secrets.token_hex(4)}", [])
+    owner = family.user(family.add_user())["id"]
+    reader = family.user(family.add_user())["id"]
+    family.list_members()
+    for kind, _ in SHARED:
+        owned, _ = family.add_object(kind)
+        family.api.change(
+            kind,
+            owned,
+            owner=owner,
+            set_permissions={
+                "view": {"users": [reader], "groups": [other]},
+                "change": {"users": [reader], "groups": []},
+            },
+        )
+        unowned, _ = family.add_object(kind)
+        family.api.change(kind, unowned, owner=None)
+        half, _ = family.add_object(kind)
+        family.api.change(kind, half, set_permissions={"view": {"users": [], "groups": [group]}})
+        before = [family.api.get_object(kind, i)["owner"] for i in (owned, unowned, half)]
+
+        result = family.run("apply")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        after = [family.api.get_object(kind, i)["owner"] for i in (owned, unowned, half)]
+        assert after == before == [owner, None, before[2]]
+        found = family.api.get_object(kind, owned)
+        assert grants(found, "view") == ({reader}, {other, group})
+        assert grants(found, "change") == ({reader}, {group})
+        for identity in (unowned, half):
+            found = family.api.get_object(kind, identity)
+            assert grants(found, "view") == (set(), {group})
+            assert grants(found, "change") == (set(), {group})
+
+
+def test_a_member_can_edit_a_tag_of_another_user(family: Family) -> None:
+    name = family.add_user()
+    family.list_members(name)
+    assert family.run("apply").returncode == 0
+    tag, _ = family.add_object("tags")
+    member = family.as_member(name)
+
+    with pytest.raises(HTTPError):
+        member.change("tags", tag, name=f"renamed-{tag}")
+
+    result = family.run("apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    member.change("tags", tag, name=f"renamed-{tag}")
+    assert family.api.get_object("tags", tag)["name"] == f"renamed-{tag}"
+
+
+def test_a_shared_tag_does_not_show_a_private_document(
+    family: Family, stack: Stack, tmp_path: Path
+) -> None:
+    name = family.add_user()
+    family.list_members(name)
+    tag, _ = family.add_object("tags")
+    scan = tmp_path / "private.pdf"
+    # A width of its own, so Paperless does not see a duplicate.
+    make_pdf([(550, INKED)]).save(scan)
+    stack.consume("alice", "policy-private.pdf", scan.read_bytes())
+    document = stack.wait_for_document("policy-private")
+    family.api.change("documents", document["id"], tags=[tag])
+
+    result = family.run("apply")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = family.as_member(name)
+    assert member.get_object("tags", tag)["id"] == tag
+    assert member.find_document("policy-private") is None
+    with pytest.raises(HTTPError) as error:
+        member.get_object("documents", document["id"])
+    assert error.value.code == 404
+    assert family.api.get_object("documents", document["id"])["tags"] == [tag]
+
+
+def test_an_extra_member_blocks_sharing(family: Family) -> None:
+    identity = family.add_group("Family", PERMISSIONS)
+    family.add_user(groups=[identity])
+    family.list_members()
+    tag, name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    line = f"tag {tag} {name!r} lacks view and change for Family"
+    assert f"{line} (blocked: the group has an extra member)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+
+
+def test_an_extra_permission_does_not_block_sharing(family: Family) -> None:
+    identity = family.add_group("Family", [*PERMISSIONS, "delete_document"])
+    family.list_members()
+    tag, _ = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    assert grants(family.api.get_object("tags", tag), "change") == (set(), {identity})
+
+
+@pytest.mark.parametrize("permissions", [[], ["view_user", "view_group", "view_uisettings"]])
+def test_a_token_that_is_not_from_a_superuser_is_refused(
+    family: Family, permissions: list[str]
+) -> None:
+    name = family.add_user(user_permissions=permissions)
+    family.list_members()
+    family.token = family.as_member(name).new_token()
+
+    result = family.run("check")
+
+    assert result.returncode == 2, result.stderr
+    assert "the token must be from a superuser" in result.stderr
 
 
 def test_the_script_runs_by_its_path(family: Family) -> None:
