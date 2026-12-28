@@ -13,11 +13,37 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 
 `remove-blank-pages.sh` is based on [a Paperless-ngx discussion](https://github.com/paperless-ngx/paperless-ngx/discussions/668).
 
-To use the scripts:
+### Deploy the scripts
 
-- Mount them in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
-- Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
-- Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
+1. Choose a version. Use a tag, such as `v1.0.0`, and not `main`. A full commit hash also works, and it cannot move as a tag can.
+2. Copy `pre-consume.sh`, `removepassword.py` and `remove-blank-pages.sh` to one folder. Take all three from the same version. Set mode 755 on each, because a raw download loses the execute bit.
+3. Add `passwords.txt` to that folder. Write one PDF password on each line, in UTF-8. Make the user that runs Paperless the owner, and set mode 600. This repository does not contain the file. Do not commit it.
+4. Mount the folder in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
+5. Set `PAPERLESS_PRE_CONSUME_SCRIPT` to `/usr/src/paperless/scripts/pre-consume.sh`.
+
+These commands do step 2. Replace the version and the folder.
+
+```sh
+(
+  set -eu
+  VERSION=v1.0.0
+  DEST=/path/to/scripts
+  URL=https://raw.githubusercontent.com/misnow1/paperless-ngx-multiuser
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  for file in pre-consume.sh removepassword.py remove-blank-pages.sh; do
+    curl -fsSL -o "$tmp/$file" "$URL/$VERSION/pre-consume/$file"
+  done
+  mkdir -p "$DEST"
+  install -m 755 "$tmp"/* "$DEST"/
+)
+```
+
+The commands change the folder only after all three downloads succeed. Keep `-f`. Without it, `curl` saves the error page of a wrong version as a script.
+
+To upgrade, run the commands again with the new version.
+
+The tests run the scripts in the Paperless image that [Dockerfile.test](Dockerfile.test) names.
 
 ### Encrypted PDFs
 
