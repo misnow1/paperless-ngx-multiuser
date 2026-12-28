@@ -7,7 +7,7 @@ Paperless runs `pre-consume.sh` before it imports a file. The scripts are in [pr
 
 | Script | Function |
 |---|---|
-| `pre-consume.sh` | Runs the two scripts below |
+| `pre-consume.sh` | Runs the two scripts below, and stops at the first one that fails |
 | `removepassword.py` | Decrypts a PDF with a known password, and copies its PDF attachments to `consume` |
 | `remove-blank-pages.sh` | Logs the blank pages of a PDF. Removes them only when you turn removal on |
 
@@ -18,6 +18,14 @@ To use the scripts:
 - Mount them in the Paperless container at `/usr/src/paperless/scripts`. The scripts contain this path.
 - Put the PDF passwords in `passwords.txt` in that folder, one on each line. Do not commit this file.
 - Set `PAPERLESS_PRE_CONSUME_SCRIPT` to the path of `pre-consume.sh`.
+
+### Encrypted PDFs
+
+`removepassword.py` tries each password in `passwords.txt` and saves the PDF without encryption.
+
+The import of a PDF that needs a password fails when none of the passwords opens it. It also fails when `passwords.txt` is missing, is empty or cannot be read. The log says which of these happened. It never shows a password.
+
+Some encrypted PDFs open without a password. Their import does not fail when the script cannot remove the encryption, and they then stay encrypted. A blank line in `passwords.txt` removes the encryption from such a PDF.
 
 ### Blank pages
 
