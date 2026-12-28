@@ -23,9 +23,9 @@ To use the scripts:
 
 `removepassword.py` tries each password in `passwords.txt` and saves the PDF without encryption.
 
-The import fails when a PDF needs a password and none of them opens it. It also fails when `passwords.txt` is missing, is empty or cannot be read. The log says which of these happened. It never shows a password.
+The import of a PDF that needs a password fails when none of the passwords opens it. It also fails when `passwords.txt` is missing, is empty or cannot be read. The log says which of these happened. It never shows a password.
 
-Some encrypted PDFs open without a password. They import also when no password removes their encryption, and then they stay encrypted.
+Some encrypted PDFs open without a password. Their import does not fail when the script cannot remove the encryption, and they then stay encrypted. A blank line in `passwords.txt` removes the encryption from such a PDF.
 
 ### Blank pages
 

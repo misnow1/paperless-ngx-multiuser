@@ -9,7 +9,7 @@ import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name
 
-from tests.conftest import Paperless
+from tests.conftest import IMAGE_PYTHON, Paperless
 from tests.test_pre_consume import BLANK, INKED, make_pdf, page_widths
 
 # The page under test is the middle one, between two pages with a lot of ink.
@@ -274,7 +274,7 @@ def test_a_failed_check_keeps_the_page_and_says_so(
     tools = tmp_path / "tools"
     tools.mkdir()
     # removepassword.py also runs python3, so that stand-in fails only the check, which uses -I.
-    python3 = '[ "$1" = -I ] || exec /usr/local/bin/python3 "$@"\n' if tool == "python3" else ""
+    python3 = f'[ "$1" = -I ] || exec {IMAGE_PYTHON} "$@"\n' if tool == "python3" else ""
     (tools / tool).write_text(f"#!/bin/sh\n{python3}exit 1\n")
     (tools / tool).chmod(0o755)
     document = tmp_path / "unchecked.pdf"

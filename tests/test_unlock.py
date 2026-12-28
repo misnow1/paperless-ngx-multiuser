@@ -9,7 +9,7 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from tests.conftest import PASSWORDS, Paperless
+from tests.conftest import IMAGE_PYTHON, PASSWORDS, Paperless
 from tests.test_pre_consume import INKED, make_pdf, page_widths
 
 # The start of a JPEG file, which `file` reads as an image.
@@ -54,6 +54,31 @@ def locked_pdf(path: Path, user: str) -> bytes:
     encryption = pikepdf.Encryption(owner=secrets.token_hex(16), user=user)
     make_pdf([(500, INKED), (520, INKED)]).save(path, encryption=encryption)
     return path.read_bytes()
+
+
+def broken_pikepdf(tmp_path: Path, member: str) -> Path:
+    """Return tools with a python3 whose pikepdf raises at `member`, as for some damaged files.
+
+    No file that the tests can make fails there each time.
+    """
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "broken.py").write_text(
+        "import runpy, sys\n"
+        "import pikepdf\n"
+        "def fail(*args, **kwargs):\n"
+        "    raise pikepdf.PdfError('broken for the test')\n"
+        f"pikepdf.{member} = {'property(fail)' if member.endswith('filename') else 'fail'}\n"
+        "sys.argv = sys.argv[1:]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    # The blank-page script runs `python3 -I`, which stays as it is.
+    (tools / "python3").write_text(
+        f'#!/bin/sh\n[ "$1" = -I ] && exec {IMAGE_PYTHON} "$@"\n'
+        f"exec {IMAGE_PYTHON} '{tools / 'broken.py'}' \"$@\"\n"
+    )
+    (tools / "python3").chmod(0o755)
+    return tools
 
 
 def output(result: subprocess.CompletedProcess[bytes]) -> str:
@@ -139,6 +164,7 @@ def test_a_pdf_that_opens_without_a_password_still_imports(
         assert secret not in output(result)
 
     assert result.returncode == 0, result.stderr.decode()
+    assert "left encrypted" in result.stderr.decode()
     assert document.read_bytes() == before
 
 
@@ -177,6 +203,7 @@ def test_a_file_that_is_not_a_pdf_passes_with_a_pdf_name(
     result = paperless.pre_consume(document)
 
     assert result.returncode == 0, result.stderr.decode()
+    assert "cannot read the PDF" in result.stderr.decode()
     assert document.read_bytes() == JPEG
 
 
@@ -205,3 +232,52 @@ def test_a_broken_attachment_does_not_fail_the_import(paperless: Paperless, tmp_
 
     assert result.returncode == 0, result.stderr.decode()
     assert b"error " in result.stdout
+    assert b"/EF" in result.stdout
+
+
+def test_a_failed_save_fails_the_import_of_a_locked_pdf(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    document = tmp_path / "locked.pdf"
+    password = secrets.token_hex(16)
+    before = locked_pdf(document, password)
+    paperless.set_passwords(password)
+
+    result = paperless.pre_consume(document, tools=broken_pikepdf(tmp_path, "Pdf.save"))
+
+    assert result.returncode != 0
+    assert "broken for the test" in result.stderr.decode()
+    assert document.read_bytes() == before
+
+
+def test_a_failed_save_does_not_fail_a_pdf_that_opens_without_a_password(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    document = tmp_path / "owner-only.pdf"
+    before = locked_pdf(document, "")
+    paperless.set_passwords("")
+
+    result = paperless.pre_consume(
+        document, tools=broken_pikepdf(tmp_path, "Pdf.save"), remove=None
+    )
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert "broken for the test" in result.stderr.decode()
+    assert "left encrypted" in result.stderr.decode()
+    assert document.read_bytes() == before
+
+
+def test_an_error_between_attachments_does_not_fail_the_import(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    name = f"{secrets.token_hex(8)}.pdf"
+    document = tmp_path / "carrier.pdf"
+    pdf = make_pdf([(500, INKED)])
+    pdf.attachments[name] = pikepdf.AttachedFileSpec(pdf, b"x", filename=name)
+    pdf.save(document)
+
+    tools = broken_pikepdf(tmp_path, "AttachedFileSpec.filename")
+    result = paperless.pre_consume(document, tools=tools)
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert "cannot extract the attachments: broken for the test" in result.stderr.decode()

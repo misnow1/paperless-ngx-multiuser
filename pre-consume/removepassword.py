@@ -21,13 +21,14 @@ def pdf_has_attachments(file_path: str) -> bool:
     try:
         with pikepdf.open(file_path) as pdf:
             return len(pdf.attachments) > 0
-    except Exception:
+    except Exception as error:
+        print(f"cannot look for attachments: {error}", file=sys.stderr)
         return False
 
 
 def read_passwords() -> list[str]:
     """Return each line of the password file. A blank line is the empty password."""
-    # A message must not have the text of the file, so no error of Python is logged.
+    # A message must not have the text of the file, so it never has the text of a decoding error.
     try:
         with open(PASS_FILE_PATH, encoding="utf-8") as f:
             passwords = [line.strip() for line in f]
@@ -41,7 +42,7 @@ def read_passwords() -> list[str]:
     return passwords
 
 
-def unlock_pdf(file_path: str, passwords: list[str]) -> bool:
+def try_passwords(file_path: str, passwords: list[str]) -> bool:
     """Decrypt the file with the first password that opens it."""
     for password in passwords:
         try:
@@ -49,7 +50,7 @@ def unlock_pdf(file_path: str, passwords: list[str]) -> bool:
                 pdf.save(file_path, deterministic_id=True)
         except pikepdf.PasswordError:
             continue
-        print("unlocked succesfully")
+        print("decrypted successfully")
         return True
     return False
 
@@ -63,18 +64,21 @@ def decrypt_locked_pdf(file_path: str) -> None:
     tried = sum(1 for password in passwords if password)
     if not tried:
         sys.exit(f"the password file {PASS_FILE_PATH} is empty")
-    if not unlock_pdf(file_path, passwords):
+    if not try_passwords(file_path, passwords):
         sys.exit(f"no configured password opens this encrypted PDF ({tried} tried)")
 
 
 def decrypt_open_pdf(file_path: str) -> None:
     """Try to decrypt a PDF that opens without a password. It can be imported as it is."""
+    decrypted = False
     try:
-        unlocked = unlock_pdf(file_path, read_passwords())
+        decrypted = try_passwords(file_path, read_passwords())
     except PasswordFileError as error:
         print(error, file=sys.stderr)
-        unlocked = False
-    if not unlocked:
+    except Exception as error:
+        # Some damaged files open, but cannot be decrypted or saved. The file is then unchanged.
+        print(f"cannot decrypt this PDF: {error}", file=sys.stderr)
+    if not decrypted:
         print("this PDF opens without a password: left encrypted", file=sys.stderr)
 
 
@@ -109,8 +113,8 @@ def extract_pdf_attachments(file_path: str) -> None:
                     with open(trg_file_path, "wb") as wb:
                         wb.write(attachment.obj["/EF"]["/F"].read_bytes())
                         print("saved: ", trg_file_path)
-                except Exception:
-                    print("error ", trg_file_path)
+                except Exception as error:
+                    print("error ", trg_file_path, error)
                     continue
             else:
                 print("skipped: ", trg_filename)
