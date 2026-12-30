@@ -6,7 +6,8 @@
 """Compare a running Paperless with the access policy, and add what is missing.
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
-It shares, view only, the tags, correspondents and document types that a superuser owns.
+It shares, view only, the tags, correspondents and document types that a superuser owns,
+except inbox tags.
 
 It reads the URL and the token from PAPERLESS_URL and PAPERLESS_TOKEN. The token must be from a
 superuser.
@@ -35,7 +36,8 @@ class Kind:
     label: str  # In a message.
 
 
-# The policy. Each codename is `<action>_<kind>`, as the Paperless API names a permission.
+# The policy. `unshared` and `share` say which objects the group gets.
+# Each codename is `<action>_<kind>`, as the Paperless API names a permission.
 GROUP = "Family"
 EDITED = (
     Kind("tag", "tags", "tag"),
@@ -51,6 +53,8 @@ PERMISSIONS = frozenset(
 )
 
 EXIT_CLEAN = 0
+# Why `apply` must not add access to the group.
+EXTRA_MEMBER = "the group has an extra member"
 EXIT_DIFFERENCES = 1
 EXIT_CANNOT_RUN = 2
 TIMEOUT = 60
@@ -212,7 +216,7 @@ def require_superuser(client: Client) -> None:
     except HttpError as error:
         # A user without view_uisettings cannot even ask.
         if error.status == 403:
-            raise ToolError(message) from None
+            raise ToolError(f"{message}: {error}") from None
         raise
     if not has_fields(reply, {"user": dict}):
         raise ToolError("unexpected reply from GET /api/ui_settings/")
@@ -305,7 +309,7 @@ def compare(state: State, members: list[str]) -> list[Difference]:
 
 def compare_objects(state: State, extra_members: list[str]) -> list[Difference]:
     # A grant to the group also reaches a member that the policy does not list.
-    blocked = "the group has an extra member" if extra_members else None
+    blocked = EXTRA_MEMBER if extra_members else None
     owners = superusers(state)
     differences: list[Difference] = []
     for kind in EDITED:
@@ -338,7 +342,7 @@ def compare_group(
     if not missing:
         return []
     # A new permission of the group also reaches a member that the policy does not list.
-    blocked = "the group has an extra member" if extra_members else None
+    blocked = EXTRA_MEMBER if extra_members else None
     text = f"group {GROUP} lacks {', '.join(missing)}"
     return [Difference(text, "permissions", blocked=blocked)]
 

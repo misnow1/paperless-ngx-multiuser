@@ -203,6 +203,16 @@ def test_a_token_that_is_not_from_a_superuser_is_refused(tmp_path: Path, reply: 
     assert server.paths == [UI_SETTINGS]
 
 
+def test_a_refusal_shows_what_the_server_said(tmp_path: Path) -> None:
+    # A proxy in front of Paperless can also answer 403, with a good token.
+    with serve() as server:
+        server.replies[UI_SETTINGS] = (403, {}, b"blocked by the gateway")
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "blocked by the gateway")
+
+
 FAMILY = {"id": 7, "name": "Family", "permissions": []}
 
 

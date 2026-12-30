@@ -295,9 +295,11 @@ def test_check_reports_what_family_can_change(family: Family) -> None:
     family.api.change("tags", inbox, set_permissions={"change": {"groups": [group]}})
     changeable.append(("tags", inbox, line("tag", inbox, inbox_name)))
 
+    checked = family.run("check")
     result = family.run("apply")
 
     assert result.returncode == 1, result.stderr
+    assert all(f"Family can change {text}" in checked.stdout for _, _, text in changeable)
     for kind, identity, text in changeable:
         assert f"Family can change {text}" in result.stdout
         assert grants(family.api.get_object(kind, identity), "change") == (set(), {group})
