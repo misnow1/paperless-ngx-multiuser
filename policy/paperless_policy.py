@@ -6,6 +6,7 @@
 """Compare a running Paperless with the access policy, and add what is missing.
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
+It shares, view only, the tags, correspondents and document types that a superuser owns.
 
 It reads the URL and the token from PAPERLESS_URL and PAPERLESS_TOKEN. The token must be from a
 superuser.
@@ -27,7 +28,7 @@ from typing import Any, Literal
 
 @dataclass(frozen=True)
 class Kind:
-    """A kind of object that the group can edit, and whose objects the policy shares."""
+    """A kind of object that a member can add, and whose objects the policy shares."""
 
     codename: str  # In a permission, such as `view_documenttype`.
     api: str  # In a path and in `object_type` of the bulk endpoint.
@@ -41,8 +42,6 @@ EDITED = (
     Kind("correspondent", "correspondents", "correspondent"),
     Kind("documenttype", "document_types", "document type"),
 )
-# The group gets these on each object of an edited kind.
-SHARED_ACTIONS = ("view", "change")
 VIEWED = ("document", "note", "savedview", "customfield", "storagepath", "group")
 PERMISSIONS = frozenset(
     [f"{action}_{kind.codename}" for kind in EDITED for action in ("view", "add", "change")]
@@ -223,30 +222,54 @@ def require_superuser(client: Client) -> None:
 
 def read_state(client: Client) -> State:
     groups = client.get_all("/api/groups/", {"id": int, "name": str, "permissions": list})
-    users = client.get_all("/api/users/", {"id": int, "username": str, "groups": list})
+    fields = {"id": int, "username": str, "groups": list, "is_superuser": bool}
+    users = client.get_all("/api/users/", fields)
     group = next((g for g in groups if g["name"] == GROUP), None)
     return State(group, users, {kind.api: read_objects(client, kind) for kind in EDITED})
 
 
 def read_objects(client: Client, kind: Kind) -> list[dict[str, Any]]:
     path = f"/api/{kind.api}/"
-    fields = {"id": int, "name": str, "permissions": dict}
-    objects = client.get_all(path, fields, OBJECTS_QUERY)
-    for item in objects:
-        grants = item["permissions"]
-        if not all(has_fields(grants.get(action), {"groups": list}) for action in SHARED_ACTIONS):
-            raise ToolError(f"unexpected reply from GET {path}")
+    objects = client.get_all(path, {"id": int, "name": str, "permissions": dict}, OBJECTS_QUERY)
+    if not all(is_complete(item, kind) for item in objects):
+        raise ToolError(f"unexpected reply from GET {path}")
     return objects
 
 
-def lacking(state: State, kind: Kind) -> list[tuple[dict[str, Any], list[str]]]:
-    """Return each object that the group cannot fully use, with the actions that it lacks."""
-    group_id = state.group["id"] if state.group else None
-    found = [
-        (item, [a for a in SHARED_ACTIONS if group_id not in item["permissions"][a]["groups"]])
+def is_complete(item: dict[str, Any], kind: Kind) -> bool:
+    """Say whether an object has each value that the policy decides on."""
+    grants = item["permissions"]
+    return (
+        all(has_fields(grants.get(action), {"groups": list}) for action in ("view", "change"))
+        # No owner is null. A reply without the key is not the same, so look for the key.
+        and "owner" in item
+        and isinstance(item["owner"], int | None)
+        and (kind.codename != "tag" or isinstance(item.get("is_inbox_tag"), bool))
+    )
+
+
+def superusers(state: State) -> set[int]:
+    return {user["id"] for user in state.users if user["is_superuser"]}
+
+
+def family_can(state: State, item: dict[str, Any], action: str) -> bool:
+    """Say whether the group has a grant on the object."""
+    return state.group is not None and state.group["id"] in item["permissions"][action]["groups"]
+
+
+def unshared(state: State, kind: Kind) -> list[dict[str, Any]]:
+    """Return each object that the policy shares and that the group cannot view.
+
+    An inbox tag goes on each new document of a user who can view it, so it stays private.
+    """
+    owners = superusers(state)
+    return [
+        item
         for item in state.objects[kind.api]
+        if item["owner"] in owners
+        and not item.get("is_inbox_tag")
+        and not family_can(state, item, "view")
     ]
-    return [(item, actions) for item, actions in found if actions]
 
 
 @dataclass(frozen=True)
@@ -283,13 +306,27 @@ def compare(state: State, members: list[str]) -> list[Difference]:
 def compare_objects(state: State, extra_members: list[str]) -> list[Difference]:
     # A grant to the group also reaches a member that the policy does not list.
     blocked = "the group has an extra member" if extra_members else None
-    differences = []
+    owners = superusers(state)
+    differences: list[Difference] = []
     for kind in EDITED:
-        for item, actions in lacking(state, kind):
-            # A user chooses the name. repr keeps it on one line, with no control character.
-            text = f"{kind.label} {item['id']} {item['name']!r} lacks {' and '.join(actions)}"
-            differences.append(Difference(f"{text} for {GROUP}", "share", kind.api, blocked))
+        differences += (
+            Difference(
+                f"{describe(kind, item)} is not shared with {GROUP}", "share", kind.api, blocked
+            )
+            for item in unshared(state, kind)
+        )
+        for item in state.objects[kind.api]:
+            # Each member can change an object with no owner.
+            if item["owner"] is None:
+                differences.append(Difference(f"{describe(kind, item)} has no owner"))
+            elif item["owner"] in owners and family_can(state, item, "change"):
+                differences.append(Difference(f"{GROUP} can change {describe(kind, item)}"))
     return differences
+
+
+def describe(kind: Kind, item: dict[str, Any]) -> str:
+    # A user chooses the name. repr keeps it on one line, with no control character.
+    return f"{kind.label} {item['id']} {item['name']!r}"
 
 
 def compare_group(
@@ -329,7 +366,7 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
 
     A PATCH replaces a whole list, so it sends the current list with the new entries. The bulk
     endpoint with `merge` only adds grants, and with no `owner` it keeps each owner. One "share"
-    fix shares each object of its kind.
+    fix shares each unshared object of its kind.
     """
     if difference.fix == "group":
         body = {"name": GROUP, "permissions": sorted(PERMISSIONS)}
@@ -349,17 +386,16 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
 
 
 def share(client: Client, state: State, api: str | None) -> str:
-    """Give the group each object of one kind that it lacks."""
+    """Give the group view on each object of one kind that the policy shares."""
     assert state.group is not None
     kind = next(k for k in EDITED if k.api == api)
-    ids = [item["id"] for item, _ in lacking(state, kind)]
-    grant = {"groups": [state.group["id"]]}
+    ids = [item["id"] for item in unshared(state, kind)]
     body = {
         "object_type": kind.api,
         "objects": ids,
         "operation": "set_permissions",
         "merge": True,
-        "permissions": {action: grant for action in SHARED_ACTIONS},
+        "permissions": {"view": {"groups": [state.group["id"]]}},
     }
     client.call("POST", "/api/bulk_edit_objects/", body)
     return f"shared {len(ids)} {kind.label}(s) with {GROUP}"

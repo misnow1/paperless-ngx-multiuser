@@ -135,9 +135,13 @@ Now the policy has one group, `Family`:
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
 
-The policy also shares each tag, correspondent and document type. `apply` gives `Family` view and change on each one, and keeps its owner and its other grants. Documents stay private.
+These rows are about kinds of objects. A member can change their own tags, correspondents and document types, and those with no owner.
 
-Each member then sees all the names, also names that only private documents use.
+The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
+
+Each member then sees the names of all shared objects.
+
+Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` then shares what that account owns, and the tool cannot undo this.
 
 ### Set up
 
@@ -170,38 +174,47 @@ Run the script by its path, or with `uv run --script`. Do not run it with `pytho
 | 1 | Differences are left |
 | 2 | The tool cannot run |
 
+### Publish an object
+
+To publish a tag, correspondent or document type, do these steps:
+
+1. In the web interface, make the superuser the owner of the object.
+2. Run `apply`.
+
+Until `apply` runs, the former owner can lose access to the object. After it, the former owner can no longer change it. Paperless refuses the new owner when the superuser already owns an object of that kind with the same name.
+
+Publish each parent of a nested tag too. Paperless puts the parents of a tag on a document, also a parent that the user cannot view. Do not put a shared tag below an inbox tag or below the tag of a member. A member who changes the parent of their own tag also changes the documents of others that have it.
+
+### Private inbox tags
+
+Each member can make their own inbox tag, such as `TODO`:
+
+1. Sign in as that member.
+2. Make a tag, and turn on **Inbox tag**.
+3. Under **Settings > Permissions**, do not select `Family` as a default view group or default edit group.
+
+Paperless puts the tag only on the new documents of users who can view it.
+
 ### Before you apply
 
-Paperless uses a tag, correspondent or document type on the new documents of each user who can view it. Sharing therefore changes what happens to later imports:
-
-- An inbox tag of one user also goes on the documents of the other members.
-- A matching rule of one user also matches the documents of the other members.
-- Two users can have objects with the same name. A match can then pick the object of another member.
+Paperless uses a shared tag, correspondent or document type on the new documents of each member. A matching rule of such an object thus also matches the documents of others.
 
 A workflow can act on these matches. It can thus give other users access to a private document, or send it out of Paperless.
 
-Sharing also affects documents that are already there. A member can set the parent of a shared tag. Paperless then adds the parent to each document with that tag, also to the private documents of other users. This change can start a workflow for updated documents.
-
-Run `check`, and review each object that it lists. Look at its inbox setting and its matching rule. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook.
-
-A member can change a shared object later, also its matching rule. One review is therefore not enough.
-
-### Share new objects
-
-A new tag, correspondent or document type is private to its creator. Run `apply` again to share it. A user can also share new objects when they make them:
-
-1. In the web interface, go to **Settings > Permissions > Default Permissions**.
-2. Under **Default View Permissions**, select `Family` in **Groups**.
-3. Under **Default Edit Permissions**, select `Family` in **Groups**.
-4. Save the settings.
-
-This setting does not apply to documents. It does apply to other objects that the user makes in the web interface, such as mail rules.
+Run `check`, and review each object that it lists. Look at its matching rule. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
 
 ### What `apply` does not change
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
 
 `check` also reports a permission or a member of `Family` that the policy does not list. `apply` leaves it. Remove it in Paperless, or add it to the policy.
+
+`check` also reports these objects, and `apply` leaves them. Correct them in Paperless:
+
+- a tag, correspondent or document type with no owner, which each member can change
+- an object of a superuser that `Family` can change
+
+`check` does not report a change grant to one user or to another group.
 
 While such access is there, `apply` does not do some fixes, and says that they are blocked:
 

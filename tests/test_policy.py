@@ -203,49 +203,91 @@ def test_a_token_that_is_not_from_a_superuser_is_refused(tmp_path: Path, reply: 
     assert server.paths == [UI_SETTINGS]
 
 
-def shared_object(identity: int, name: str, groups: list[int]) -> dict[str, object]:
-    grants = {"users": [], "groups": groups}
-    return {"id": identity, "name": name, "permissions": {"view": grants, "change": grants}}
+FAMILY = {"id": 7, "name": "Family", "permissions": []}
+
+
+def user(identity: int, name: str, superuser: bool = False) -> dict[str, object]:
+    return {"id": identity, "username": name, "groups": [], "is_superuser": superuser}
+
+
+def tag(identity: int, name: str, viewers: list[int], **fields: object) -> dict[str, object]:
+    """Return a tag that the superuser 1 owns, as a list of objects gives it."""
+    permissions = {
+        "view": {"users": [], "groups": viewers},
+        "change": {"users": [], "groups": []},
+    }
+    base = {"id": identity, "name": name, "owner": 1, "is_inbox_tag": False}
+    return base | {"permissions": permissions} | fields
+
+
+def serve_objects(server: Server) -> None:
+    """Make the server answer with `Family` and the superuser 1, and no object."""
+    serve_lists(server)
+    server.replies["/api/groups/?page=1"] = page(FAMILY)
+    server.replies["/api/users/?page=1"] = page(user(1, "admin", superuser=True))
 
 
 def test_check_lists_the_unshared_objects_of_every_page(tmp_path: Path) -> None:
-    family = {"id": 7, "name": "Family", "permissions": []}
     tags = "/api/tags/?full_perms=true&page_size=100000&page="
     with serve() as server:
-        serve_lists(server)
-        server.replies["/api/groups/?page=1"] = page(family)
-        server.replies[f"{tags}1"] = page(shared_object(1, "shared", [7]), following="more")
-        server.replies[f"{tags}2"] = page(shared_object(2, "private", []))
+        serve_objects(server)
+        server.replies[f"{tags}1"] = page(tag(1, "shared", [7]), following="more")
+        server.replies[f"{tags}2"] = page(tag(2, "private", []))
 
         result = run(write_local(tmp_path), server.url)
 
     assert result.returncode == 1, result.stderr
-    assert "tag 2 'private' lacks view and change for Family" in result.stdout
+    assert "tag 2 'private' is not shared with Family" in result.stdout
     assert "'shared'" not in result.stdout
 
 
 def test_a_name_cannot_add_a_line_to_the_output(tmp_path: Path) -> None:
     with serve() as server:
-        serve_lists(server)
-        server.replies[OBJECT_LISTS[1]] = page(shared_object(3, "a\u2028no differences", []))
+        serve_objects(server)
+        server.replies[OBJECT_LISTS[1]] = page(tag(3, "a\u2028no differences", []))
 
         result = run(write_local(tmp_path), server.url)
 
-    assert "correspondent 3 'a\\u2028no differences' lacks" in result.stdout
+    assert "correspondent 3 'a\\u2028no differences' is not shared" in result.stdout
     assert "no differences" not in result.stdout.splitlines()
 
 
+def without(item: dict[str, object], key: str) -> dict[str, object]:
+    return {k: v for k, v in item.items() if k != key}
+
+
 @pytest.mark.parametrize(
-    "permissions",
-    [None, {}, {"view": {"groups": []}}, {"view": {"groups": []}, "change": {}}],
+    "bad",
+    [
+        *(without(tag(1, "x", []), key) for key in ("permissions", "owner", "is_inbox_tag")),
+        tag(1, "x", [], owner="admin"),
+        tag(1, "x", [], is_inbox_tag="no"),
+        tag(1, "x", [], permissions={}),
+        tag(1, "x", [], permissions={"view": {"groups": []}}),
+        tag(1, "x", [], permissions={"view": {"groups": []}, "change": {}}),
+    ],
 )
-def test_an_object_without_its_permissions_stops_the_tool(
-    tmp_path: Path, permissions: object
-) -> None:
-    bad = {"id": 1, "name": "x", "permissions": permissions}
+def test_a_bad_object_stops_the_tool(tmp_path: Path, bad: dict[str, object]) -> None:
     with serve() as server:
-        serve_lists(server)
+        serve_objects(server)
         server.replies[OBJECT_LISTS[0]] = page(bad)
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "unexpected reply")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        without(user(1, "admin"), "is_superuser"),
+        user(1, "admin") | {"is_superuser": "yes"},
+    ],
+)
+def test_a_bad_user_stops_the_tool(tmp_path: Path, bad: dict[str, object]) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies["/api/users/?page=1"] = page(bad)
 
         result = run(write_local(tmp_path), server.url)
 
@@ -265,7 +307,7 @@ def test_it_does_not_follow_a_redirect(tmp_path: Path) -> None:
 
 
 def test_it_reads_every_page_without_the_next_address(tmp_path: Path) -> None:
-    alice = {"id": 3, "username": "alice", "groups": []}
+    alice = user(3, "alice")
     with serve() as server:
         serve_lists(server)
         server.replies["/api/groups/?page=1"] = page(following="http://wrong.invalid/?page=2")

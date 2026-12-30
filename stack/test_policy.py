@@ -228,7 +228,11 @@ def grants(found: dict[str, Any], action: str) -> tuple[set[int], set[int]]:
     return set(entry["users"]), set(entry["groups"])
 
 
-def test_apply_shares_each_object(family: Family) -> None:
+def line(label: str, identity: int, name: str) -> str:
+    return f"{label} {identity} {name!r}"
+
+
+def test_apply_shares_each_object_of_a_superuser_with_view_only(family: Family) -> None:
     family.list_members()
     made = [(kind, label, *family.add_object(kind)) for kind, label in SHARED]
     child = family.add_object("tags", parent=made[0][2])
@@ -238,7 +242,7 @@ def test_apply_shares_each_object(family: Family) -> None:
     assert before.returncode == 1, before.stderr
     assert "group Family is missing" in before.stdout
     for _, label, identity, name in made:
-        assert f"{label} {identity} {name!r} lacks view and change for Family" in before.stdout
+        assert f"{line(label, identity, name)} is not shared with Family" in before.stdout
     for kind, _, identity, _ in made:
         assert grants(family.api.get_object(kind, identity), "view") == (set(), set())
 
@@ -249,63 +253,102 @@ def test_apply_shares_each_object(family: Family) -> None:
     for kind, _, identity, _ in made:
         found = family.api.get_object(kind, identity)
         assert grants(found, "view") == (set(), {group["id"]})
-        assert grants(found, "change") == (set(), {group["id"]})
+        assert grants(found, "change") == (set(), set())
 
-    after = family.run("check")
-    assert (after.returncode, after.stdout) == (0, "no differences\n")
+    again = family.run("apply")
+    assert (again.returncode, again.stdout) == (0, "no differences\n")
+
+
+def test_apply_does_not_share_what_is_private(family: Family) -> None:
+    owner = family.user(family.add_user())["id"]
+    family.list_members()
+    private = [("tags", *family.add_object("tags", is_inbox_tag=True))]
+    ownerless = []
+    for kind, label in SHARED:
+        member, name = family.add_object(kind)
+        family.api.change(kind, member, owner=owner)
+        private.append((kind, member, name))
+        identity, name = family.add_object(kind)
+        family.api.change(kind, identity, owner=None)
+        private.append((kind, identity, name))
+        ownerless.append(line(label, identity, name))
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    for kind, identity, name in private:
+        assert grants(family.api.get_object(kind, identity), "view") == (set(), set())
+        assert f"{name!r} is not shared" not in result.stdout
+    for text in ownerless:
+        assert f"{text} has no owner" in result.stdout
+
+
+def test_check_reports_what_family_can_change(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    family.list_members()
+    changeable = []
+    for kind, label in SHARED:
+        identity, name = family.add_object(kind)
+        family.api.change(kind, identity, set_permissions={"change": {"groups": [group]}})
+        changeable.append((kind, identity, line(label, identity, name)))
+    inbox, inbox_name = family.add_object("tags", is_inbox_tag=True)
+    family.api.change("tags", inbox, set_permissions={"change": {"groups": [group]}})
+    changeable.append(("tags", inbox, line("tag", inbox, inbox_name)))
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    for kind, identity, text in changeable:
+        assert f"Family can change {text}" in result.stdout
+        assert grants(family.api.get_object(kind, identity), "change") == (set(), {group})
 
 
 def test_apply_keeps_owners_and_grants(family: Family) -> None:
     group = family.add_group("Family", PERMISSIONS)
     other = family.add_group(f"other-{secrets.token_hex(4)}", [])
-    owner = family.user(family.add_user())["id"]
     reader = family.user(family.add_user())["id"]
     family.list_members()
+    made = []
     for kind, _ in SHARED:
-        owned, _ = family.add_object(kind)
+        identity, _ = family.add_object(kind)
         family.api.change(
             kind,
-            owned,
-            owner=owner,
+            identity,
             set_permissions={
                 "view": {"users": [reader], "groups": [other]},
-                "change": {"users": [reader], "groups": []},
+                "change": {"users": [reader], "groups": [other]},
             },
         )
-        unowned, _ = family.add_object(kind)
-        family.api.change(kind, unowned, owner=None)
-        half, _ = family.add_object(kind)
-        family.api.change(kind, half, set_permissions={"view": {"users": [], "groups": [group]}})
-        before = [family.api.get_object(kind, i)["owner"] for i in (owned, unowned, half)]
-
-        result = family.run("apply")
-
-        assert result.returncode == 0, result.stdout + result.stderr
-        after = [family.api.get_object(kind, i)["owner"] for i in (owned, unowned, half)]
-        assert after == before == [owner, None, before[2]]
-        found = family.api.get_object(kind, owned)
-        assert grants(found, "view") == ({reader}, {other, group})
-        assert grants(found, "change") == ({reader}, {group})
-        for identity in (unowned, half):
-            found = family.api.get_object(kind, identity)
-            assert grants(found, "view") == (set(), {group})
-            assert grants(found, "change") == (set(), {group})
-
-
-def test_a_member_can_edit_a_tag_of_another_user(family: Family) -> None:
-    name = family.add_user()
-    family.list_members(name)
-    assert family.run("apply").returncode == 0
-    tag, _ = family.add_object("tags")
-    member = family.as_member(name)
-
-    with pytest.raises(HTTPError):
-        member.change("tags", tag, name=f"renamed-{tag}")
+        made.append((kind, identity, family.api.get_object(kind, identity)["owner"]))
 
     result = family.run("apply")
+
     assert result.returncode == 0, result.stdout + result.stderr
-    member.change("tags", tag, name=f"renamed-{tag}")
-    assert family.api.get_object("tags", tag)["name"] == f"renamed-{tag}"
+    for kind, identity, owner in made:
+        found = family.api.get_object(kind, identity)
+        assert found["owner"] == owner
+        assert grants(found, "view") == ({reader}, {other, group})
+        assert grants(found, "change") == ({reader}, {other})
+
+
+def test_a_member_sees_a_shared_tag_and_cannot_change_it(family: Family) -> None:
+    name = family.add_user()
+    family.list_members(name)
+    tag, tag_name = family.add_object("tags")
+    result = family.run("apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = family.as_member(name)
+    own = member.add_object("tags", f"own-{secrets.token_hex(4)}")
+    family.made.append(f"/api/tags/{own}/")
+
+    assert member.get_object("tags", tag)["name"] == tag_name
+    for change in ({"name": f"renamed-{tag}"}, {"parent": own}):
+        with pytest.raises(HTTPError) as error:
+            member.change("tags", tag, **change)
+        assert error.value.code == 403
+
+    found = family.api.get_object("tags", tag)
+    assert (found["name"], found["parent"]) == (tag_name, None)
 
 
 def test_a_shared_tag_does_not_show_a_private_document(
@@ -342,8 +385,8 @@ def test_an_extra_member_blocks_sharing(family: Family) -> None:
     result = family.run("apply")
 
     assert result.returncode == 1, result.stderr
-    line = f"tag {tag} {name!r} lacks view and change for Family"
-    assert f"{line} (blocked: the group has an extra member)" in result.stdout
+    text = f"{line('tag', tag, name)} is not shared with Family"
+    assert f"{text} (blocked: the group has an extra member)" in result.stdout
     assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
 
 
@@ -355,7 +398,7 @@ def test_an_extra_permission_does_not_block_sharing(family: Family) -> None:
     result = family.run("apply")
 
     assert result.returncode == 1, result.stderr
-    assert grants(family.api.get_object("tags", tag), "change") == (set(), {identity})
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), {identity})
 
 
 @pytest.mark.parametrize("permissions", [[], ["view_user", "view_group", "view_uisettings"]])
