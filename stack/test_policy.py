@@ -417,6 +417,59 @@ def test_a_token_that_is_not_from_a_superuser_is_refused(
     assert "the token must be from a superuser" in result.stderr
 
 
+def test_a_listed_superuser_blocks_sharing(family: Family) -> None:
+    name = family.add_user(is_superuser=True)
+    family.list_members(name)
+    tag, tag_name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    text = f"{line('tag', tag, tag_name)} is not shared with Family"
+    assert f"{text} (blocked: a listed member is a superuser)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+    # The rest of the policy still applies.
+    assert family.members() == [name]
+
+
+def test_check_reports_an_inbox_tag_that_family_can_view(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    family.list_members()
+    tag, name = family.add_object("tags", is_inbox_tag=True)
+    family.api.change("tags", tag, set_permissions={"view": {"groups": [group]}})
+
+    checked = family.run("check")
+    applied = family.run("apply")
+
+    for result in (checked, applied):
+        assert result.returncode == 1, result.stderr
+        assert f"Family can view the inbox {line('tag', tag, name)}" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), {group})
+
+
+def test_check_reports_a_shared_tag_below_a_private_tag(family: Family) -> None:
+    owner = family.user(family.add_user())["id"]
+    family.list_members()
+    of_member, member_name = family.add_object("tags")
+    between, between_name = family.add_object("tags", parent=of_member)
+    child, child_name = family.add_object("tags", parent=between)
+    family.api.change("tags", of_member, owner=owner)
+    inbox, inbox_name = family.add_object("tags", is_inbox_tag=True)
+    below_inbox, below_inbox_name = family.add_object("tags", parent=inbox)
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    ancestor = line("tag", of_member, member_name)
+    for text in (
+        f"{line('tag', between, between_name)} is below {ancestor}",
+        f"{line('tag', child, child_name)} is below {ancestor}",
+        f"{line('tag', below_inbox, below_inbox_name)} is below {line('tag', inbox, inbox_name)}",
+    ):
+        assert f"{text}, which the policy does not share" in result.stdout
+    assert f"{child_name!r} is below {line('tag', between, between_name)}" not in result.stdout
+
+
 def test_the_script_runs_by_its_path(family: Family) -> None:
     family.list_members()
 

@@ -226,7 +226,7 @@ def tag(identity: int, name: str, viewers: list[int], **fields: object) -> dict[
         "view": {"users": [], "groups": viewers},
         "change": {"users": [], "groups": []},
     }
-    base = {"id": identity, "name": name, "owner": 1, "is_inbox_tag": False}
+    base = {"id": identity, "name": name, "owner": 1, "is_inbox_tag": False, "parent": None}
     return base | {"permissions": permissions} | fields
 
 
@@ -269,9 +269,13 @@ def without(item: dict[str, object], key: str) -> dict[str, object]:
 @pytest.mark.parametrize(
     "bad",
     [
-        *(without(tag(1, "x", []), key) for key in ("permissions", "owner", "is_inbox_tag")),
+        *(
+            without(tag(1, "x", []), key)
+            for key in ("permissions", "owner", "is_inbox_tag", "parent")
+        ),
         tag(1, "x", [], owner="admin"),
         tag(1, "x", [], is_inbox_tag="no"),
+        tag(1, "x", [], parent="2"),
         tag(1, "x", [], permissions={}),
         tag(1, "x", [], permissions={"view": {"groups": []}}),
         tag(1, "x", [], permissions={"view": {"groups": []}, "change": {}}),

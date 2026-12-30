@@ -141,7 +141,7 @@ The policy also shares objects. `apply` gives `Family` view, and no change, on e
 
 Each member then sees the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
 
-Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` then shares what that account owns, and the tool cannot undo this.
+Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing while a listed member is a superuser. It cannot see a daily account that the list does not name.
 
 ### Set up
 
@@ -209,16 +209,19 @@ The tool only adds access. It never deletes an object, removes a grant or change
 
 `check` also reports a permission or a member of `Family` that the policy does not list. `apply` leaves it. Remove it in Paperless, or add it to the policy.
 
-While such access is there, `apply` does not do some fixes, and says that they are blocked:
+In these cases, `apply` does not do some fixes, and says that they are blocked:
 
 - With an extra permission, it adds no member, because the member would get that permission.
 - With an extra member, it adds no permission to the group, because that member would get it.
 - With an extra member, it shares no object, because that member would get access to it.
+- With a listed member who is a superuser, it shares no object, because it could be a daily account.
 
 `check` also reports these objects, and `apply` leaves them. Correct them in Paperless:
 
 - a tag, correspondent or document type with no owner, which each member can change
 - an object of a superuser that `Family` can change
+- an inbox tag that `Family` can view, which goes on the new documents of each member
+- a shared tag below a tag that the policy does not share
 
 `check` does not report a change grant to one user or to another group.
 

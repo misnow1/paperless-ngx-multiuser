@@ -248,7 +248,16 @@ def is_complete(item: dict[str, Any], kind: Kind) -> bool:
         # No owner is null. A reply without the key is not the same, so look for the key.
         and "owner" in item
         and isinstance(item["owner"], int | None)
-        and (kind.codename != "tag" or isinstance(item.get("is_inbox_tag"), bool))
+        and (kind.codename != "tag" or is_complete_tag(item))
+    )
+
+
+def is_complete_tag(item: dict[str, Any]) -> bool:
+    return (
+        isinstance(item.get("is_inbox_tag"), bool)
+        # As for the owner, no parent is null.
+        and "parent" in item
+        and isinstance(item["parent"], int | None)
     )
 
 
@@ -303,14 +312,12 @@ def compare(state: State, members: list[str]) -> list[Difference]:
         *compare_members(members, by_name, inside, extra_permissions),
         *(Difference(f"group {GROUP} has the extra permission {p}") for p in extra_permissions),
         *(Difference(f"group {GROUP} has the extra member {m}") for m in extra_members),
-        *compare_objects(state, extra_members),
+        *compare_objects(state, members, extra_members),
     ]
 
 
-def compare_objects(state: State, extra_members: list[str]) -> list[Difference]:
-    # A grant to the group also reaches a member that the policy does not list.
-    blocked = EXTRA_MEMBER if extra_members else None
-    owners = superusers(state)
+def compare_objects(state: State, members: list[str], extra_members: list[str]) -> list[Difference]:
+    blocked = block_sharing(state, members, extra_members)
     differences: list[Difference] = []
     for kind in EDITED:
         differences += (
@@ -320,12 +327,64 @@ def compare_objects(state: State, extra_members: list[str]) -> list[Difference]:
             for item in unshared(state, kind)
         )
         for item in state.objects[kind.api]:
-            # Each member can change an object with no owner.
-            if item["owner"] is None:
-                differences.append(Difference(f"{describe(kind, item)} has no owner"))
-            elif item["owner"] in owners and family_can(state, item, "change"):
-                differences.append(Difference(f"{GROUP} can change {describe(kind, item)}"))
-    return differences
+            differences += map(Difference, report_object(state, kind, item))
+    return [*differences, *map(Difference, report_parents(state))]
+
+
+def block_sharing(state: State, members: list[str], extra_members: list[str]) -> str | None:
+    """Return why `apply` must not share an object now."""
+    # A grant to the group also reaches a member that the policy does not list.
+    if extra_members:
+        return EXTRA_MEMBER
+    # A superuser among the members is a daily account that was not yet changed. `apply` would
+    # share all that it owns, and no run can undo that.
+    owners = superusers(state)
+    if any(u["username"] in members and u["id"] in owners for u in state.users):
+        return "a listed member is a superuser"
+    return None
+
+
+def report_object(state: State, kind: Kind, item: dict[str, Any]) -> list[str]:
+    """Return what only a person can change about one object."""
+    found = []
+    # Each member can change an object with no owner.
+    if item["owner"] is None:
+        found.append(f"{describe(kind, item)} has no owner")
+    elif item["owner"] in superusers(state) and family_can(state, item, "change"):
+        found.append(f"{GROUP} can change {describe(kind, item)}")
+    # An inbox tag goes on each new document of a user who can view it.
+    if item.get("is_inbox_tag") and family_can(state, item, "view"):
+        found.append(f"{GROUP} can view the inbox {describe(kind, item)}")
+    return found
+
+
+def report_parents(state: State) -> list[str]:
+    """Report each shared tag that is below a tag that the policy does not share.
+
+    Paperless puts each parent of a tag on a document, also a parent that the user cannot view.
+    The owner of a parent can also move it, and that changes each document that has the tag.
+    """
+    kind = next(k for k in EDITED if k.codename == "tag")
+    tags = {item["id"]: item for item in state.objects[kind.api]}
+    owners = superusers(state)
+    found = []
+    for item in tags.values():
+        if item["owner"] not in owners or item["is_inbox_tag"]:
+            continue
+        for parent in ancestors(item, tags):
+            # A parent with no owner is in the report of objects with no owner.
+            if parent["is_inbox_tag"] or parent["owner"] not in owners | {None}:
+                text = f"{describe(kind, item)} is below {describe(kind, parent)}"
+                found.append(f"{text}, which the policy does not share")
+    return found
+
+
+def ancestors(item: dict[str, Any], tags: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    while item["parent"] in tags and tags[item["parent"]] not in found:
+        item = tags[item["parent"]]
+        found.append(item)
+    return found
 
 
 def describe(kind: Kind, item: dict[str, Any]) -> str:
