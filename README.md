@@ -297,6 +297,45 @@ These limits apply:
 - The tool does not check the permissions that a user holds directly or through another group.
 - The tool reads the whole trash with the text of each document, as the last step. The tool prints the other differences first. It exits with status 2 if the read takes more than 10 minutes, or if a proxy stops it sooner.
 
+## Print the workflows
+
+[policy/show_workflows.py](policy/show_workflows.py) prints each workflow of a running Paperless, with a name beside each ID. It only reads. Use it before you change the workflow policy.
+
+The script imports [policy/workflow_text.py](policy/workflow_text.py) and [policy/paperless_api.py](policy/paperless_api.py), so keep the three in one folder. Do steps 1, 4 and 5 of [Set up](#set-up). The script needs no local file.
+
+```sh
+policy/show_workflows.py
+```
+
+Run the script by its path, or with `uv run --script`. Do not run it with `python3`. The output of one workflow looks like this:
+
+```text
+workflow 6 'Allow paperless-gpt'
+  order: 1
+  enabled: true
+  trigger 6
+    type: 2 (Document Added)
+    sources: none
+    is_insensitive: true
+  action 6
+    type: 1 (Assignment)
+    assign_view_groups: 8 'paperless-gpt'
+```
+
+The script does not show these values. It only says that they are set:
+
+- the URL, headers, parameters and body of a webhook
+- the recipients, subject and body of an email
+- the passwords of a password removal
+
+For a field that the script does not know, it shows the name and not the value. A Paperless upgrade can add such a field. When Paperless gives no name for an ID, the output says `name unknown`.
+
+An empty field is left out: one that is null, empty, false or 0. These always show: `name`, `order`, `enabled`, `type`, `sources`, `is_insensitive`, `include_document`, `use_params` and `as_json`. The value of a select field shows as the ID of its option, and a document link shows document IDs.
+
+The output can hold private names, title templates, match texts, paths and custom field values. Do not commit it, and do not paste it in an issue.
+
+The exit status is 0 when the script printed the workflows, and 2 when it cannot run.
+
 ## Development
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](https://docs.astral.sh/uv/). The tests and the secret scan also need Docker.
@@ -304,8 +343,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 | Command | Function |
 |---|---|
 | `make check` | Runs all static checks, which include shellcheck |
-| `make python-test` | Runs the tests of the scripts and the policy tool inside the Paperless image |
-| `make stack-test` | Tests an import, the policy tool and the cleanup in a throwaway Paperless stack |
+| `make python-test` | Runs the tests of the scripts, the policy tool and the workflow printer inside the Paperless image |
+| `make stack-test` | Tests an import, the policy scripts and the cleanup in a throwaway Paperless stack |
 | `make stack-clean NAME=paperless-test-<hex>` | Removes a test stack that a killed run left behind |
 | `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
 | `make gitleaks` | Scans the git history for secrets |
@@ -315,9 +354,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison and the output.
+The same suite also runs the policy tool and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

@@ -144,6 +144,7 @@ class Server:
     replies: dict[str, Reply] = field(default_factory=dict)
     paths: list[str] = field(default_factory=list)
     tokens: list[str | None] = field(default_factory=list)
+    methods: list[str] = field(default_factory=list)
 
 
 @contextmanager
@@ -152,6 +153,7 @@ def serve() -> Iterator[Server]:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            server.methods.append(self.command)
             server.paths.append(self.path)
             server.tokens.append(self.headers.get("Authorization"))
             status, headers, body = server.replies.get(self.path, (404, {}, b"not found"))
@@ -160,6 +162,9 @@ def serve() -> Iterator[Server]:
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+
+        # Record a write too, so a test can show that a script only reads.
+        do_POST = do_PUT = do_PATCH = do_DELETE = do_GET
 
         def log_message(self, format: str, *args: object) -> None:
             pass
