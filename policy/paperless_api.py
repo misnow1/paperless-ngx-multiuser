@@ -16,7 +16,7 @@ from typing import Any
 
 EXIT_CANNOT_RUN = 2
 TIMEOUT = 60
-# One request for all items of a list. The order of pages is not stable for equal names.
+# One request for all objects of a list. The order of pages is not stable for equal names.
 ONE_PAGE = "page_size=100000&"
 # The most characters of an error reply that a message shows.
 BODY_LIMIT = 2000
@@ -142,7 +142,7 @@ def has_fields(item: object, fields: dict[str, type]) -> bool:
 def require_superuser(client: Client) -> None:
     """Stop unless the token is from a superuser.
 
-    Paperless shows any other user only some objects, so a result could be wrongly complete.
+    Paperless shows any other user only some objects, so a result could be incomplete with no error.
     """
     message = "the token must be from a superuser"
     try:
