@@ -151,9 +151,11 @@ These permissions stay with the superuser: delete tags, correspondents and docum
 
 The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
 
-Each member then sees the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
+`apply` also gives the group `paperless-gpt` view, and no change, on each of these objects. The service account of paperless-gpt finds documents by their tags, and chooses among the correspondents and document types that it can view. It gets no grant when the group does not exist.
 
-Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing while a listed member is a superuser. It cannot see a daily account that the list does not name.
+Each member and the service account then see the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
+
+Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing, also not with `paperless-gpt`, while a listed member is a superuser. It cannot see a daily account that the list does not name.
 
 ### Workflows
 
@@ -268,7 +270,8 @@ In these cases, `apply` does not do some fixes, and says that they are blocked:
 
 - With an extra permission, it adds no member, because the member would get that permission.
 - With an extra member, it adds no permission to the group, because that member would get it.
-- With an extra member, it shares no object, because that member would get access to it.
+- With an extra member, it shares no object, because that member would get access to it. This also stops the grants to `paperless-gpt`.
+- With an unexpected user in `paperless-gpt`, it shares no object with that group.
 - With a listed member who is a superuser, it shares no object, because that member could use the account for daily work.
 - With a listed member who is not in Paperless, it shares no object, because the name can be a wrong spelling.
 

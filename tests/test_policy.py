@@ -466,3 +466,63 @@ def test_a_failed_trash_read_keeps_the_other_differences(tmp_path: Path) -> None
     assert_cannot_run(result, "HTTP 504")
     assert "user intruder is a superuser" in result.stdout
     assert "no differences" not in result.stdout
+
+
+def gpt_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """Return each line about a grant to `paperless-gpt`."""
+    return [x for x in result.stdout.splitlines() if "shared with paperless-gpt" in x]
+
+
+def test_check_reports_each_shared_object_that_paperless_gpt_cannot_view(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies["/api/groups/?page=1"] = page(FAMILY, GPT)
+        server.replies[OBJECT_LISTS[0]] = page(
+            tag(1, "unseen", [7]),
+            tag(2, "seen", [7, 8]),
+            tag(3, "inbox", [], is_inbox_tag=True),
+            tag(4, "of a member", [], owner=2),
+        )
+
+        result = run(write_local(tmp_path, b"members = []\n"), server.url)
+
+    assert result.returncode == 1, result.stderr
+    assert gpt_lines(result) == ["tag 1 'unseen' is not shared with paperless-gpt"]
+
+
+def test_check_reports_no_grant_to_paperless_gpt_without_the_group(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies[OBJECT_LISTS[0]] = page(tag(1, "unseen", [7]))
+
+        result = run(write_local(tmp_path, b"members = []\n"), server.url)
+
+    assert gpt_lines(result) == []
+
+
+@pytest.mark.parametrize(
+    ("members", "users", "reason"),
+    [
+        (b"members = []\n", (in_group(2, "guest", 8),), "paperless-gpt has an unexpected user"),
+        (
+            b'members = ["alice"]\n',
+            (user(2, "alice", superuser=True),),
+            "a listed member is a superuser",
+        ),
+        (b'members = ["alice"]\n', (), "a listed member is not in Paperless"),
+        (b"members = []\n", (in_group(2, "bob", 7),), "the group has an extra member"),
+    ],
+)
+def test_a_grant_to_paperless_gpt_is_blocked_as_one_to_family_is(
+    tmp_path: Path, members: bytes, users: tuple[dict[str, object], ...], reason: str
+) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies["/api/groups/?page=1"] = page(FAMILY, GPT)
+        server.replies["/api/users/?page=1"] = page(user(1, "admin", superuser=True), *users)
+        server.replies[OBJECT_LISTS[0]] = page(tag(1, "unseen", [7]))
+
+        result = run(write_local(tmp_path, members), server.url)
+
+    text = "tag 1 'unseen' is not shared with paperless-gpt"
+    assert gpt_lines(result) == [f"{text} (blocked: {reason})"]
