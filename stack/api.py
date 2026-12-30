@@ -119,7 +119,7 @@ class Api:
         return str(json.loads(self._call("/api/profile/generate_auth_token/", {})))
 
     def add_object(self, kind: str, name: str, **fields: Any) -> int:
-        """Make a tag, correspondent, document type or saved view. `kind` is its API name."""
+        """Make a named object, such as a tag or a mail rule. `kind` is its API name."""
         return int(json.loads(self._call(f"/api/{kind}/", {"name": name} | fields))["id"])
 
     def objects(self, kind: str) -> list[dict[str, Any]]:
