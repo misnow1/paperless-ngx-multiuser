@@ -2,6 +2,7 @@
 
 import itertools
 import secrets
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -161,6 +162,50 @@ def test_two_matching_tags_block_the_workflow(family: Family, stack: Stack) -> N
     assert TITLE not in [w["name"] for w in stack.api.workflows()]
 
 
+def test_two_tags_in_the_filter_block_the_workflow(family: Family, stack: Stack) -> None:
+    other = family.add_user(user_permissions=["add_tag", "view_tag"])
+    second = family.as_member(other).add_object("tags", "Retitle")
+    family.made.append(f"/api/tags/{second}/")
+    workflow = named(stack, TITLE)
+    trigger = workflow["triggers"][0] | {"filter_has_tags": [tag_id(stack), second]}
+    stack.api.change("workflows", workflow["id"], triggers=[trigger])
+    before = stack.api.workflows()
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    assert "(blocked: the workflow uses more than one tag 'Retitle')" in result.stdout
+    assert stack.api.workflows() == before
+
+
+def test_an_old_version_in_the_trash_is_not_reported(
+    family: Family, stack: Stack, tmp_path: Path
+) -> None:
+    document = upload(stack, tmp_path)
+    identity = document["id"]
+    admin = family.user("admin")["id"]
+    # A version gets the owner that its document has when the version is made.
+    family.api.change("documents", identity, owner=None)
+    scan = tmp_path / "version.pdf"
+    make_pdf([(next(WIDTHS), INKED)]).save(scan)
+    family.api.add_version(identity, scan.name, scan.read_bytes())
+    deadline = time.monotonic() + 120
+    while len(versions := family.api.get_object("documents", identity)["versions"]) < 2:
+        assert time.monotonic() < deadline, "no version after 120 seconds"
+        time.sleep(2)
+    version = next(v["id"] for v in versions if not v["is_root"])
+    family.api.change("documents", identity, owner=admin)
+    family.api.delete(f"/api/documents/{identity}/versions/{version}/")
+    try:
+        assert version in family.api.trash()
+
+        result = family.run("check")
+
+        assert result.stdout == "no differences\n", result.stdout + result.stderr
+    finally:
+        family.api.delete(f"/api/documents/{identity}/")
+
+
 @pytest.mark.parametrize("who", ["a stranger", "a member", "a member that is not there"])
 def test_an_unsafe_group_keeps_the_workflow_off(family: Family, stack: Stack, who: str) -> None:
     stack.api.change("workflows", named(stack, GPT)["id"], enabled=False)
@@ -190,6 +235,12 @@ def test_the_title_tag_of_a_member_stays(family: Family, stack: Stack) -> None:
     try:
         result = family.run("check")
         assert "workflow" not in result.stdout, result.stdout
+
+        stack.api.change("workflows", named(stack, TITLE)["id"], order=99)
+        corrected = family.run("apply")
+
+        assert corrected.returncode == 0, corrected.stdout + corrected.stderr
+        assert_as_recorded(stack, TITLE)
     finally:
         stack.api.change("tags", tag, owner=family.user("admin")["id"])
 

@@ -167,6 +167,18 @@ class Api:
         headers = self._headers | {"Content-Type": content_type}
         self._send("/api/documents/post_document/", data, headers)
 
+    def add_version(self, document: int, filename: str, content: bytes) -> None:
+        """Upload a new version of a document. Paperless adds it later."""
+        boundary = secrets.token_hex(16)
+        head = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="document"; '
+            f'filename="{filename}"\r\nContent-Type: application/pdf\r\n\r\n'
+        )
+        data = head.encode() + content + f"\r\n--{boundary}--\r\n".encode()
+        content_type = f"multipart/form-data; boundary={boundary}"
+        headers = self._headers | {"Content-Type": content_type}
+        self._send(f"/api/documents/{document}/update_version/", data, headers)
+
     def add_note(self, document: int, text: str) -> list[dict[str, Any]]:
         """Add a note, and return all notes of the document."""
         content = self._call(f"/api/documents/{document}/notes/", {"note": text})

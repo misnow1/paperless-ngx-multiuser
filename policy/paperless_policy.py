@@ -405,11 +405,10 @@ def compare_workflows(state: State, local: Local) -> list[Difference]:
     groups = {group["id"]: group["name"] for group in state.groups}
     tags = {tag["id"]: tag["name"] for tag in state.objects["tags"]}
     names = {"filter_has_tags": tags, "assign_view_groups": groups, "assign_change_groups": groups}
-    live = {item["name"]: item for item in state.workflows}
     differences = []
     for expected in WORKFLOWS:
         name = expected["name"]
-        found = live.get(name)
+        found = find_workflow(state, name)
         changed = changed_fields(expected, found, names) if found else []
         if found and not changed:
             continue
@@ -419,11 +418,15 @@ def compare_workflows(state: State, local: Local) -> list[Difference]:
     return differences
 
 
+def find_workflow(state: State, name: str) -> dict[str, Any] | None:
+    return next((w for w in state.workflows if w["name"] == name), None)
+
+
 def resolve_workflow(
     state: State, expected: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Return the request body of a workflow, or why it cannot be made."""
-    live = next((w for w in state.workflows if w["name"] == expected["name"]), None)
+    live = find_workflow(state, expected["name"])
     return resolve(expected, live, state.groups, state.objects["tags"], superusers(state))
 
 
@@ -436,7 +439,7 @@ def block_workflow(state: State, local: Local, expected: dict[str, Any]) -> str 
             return f"Paperless has {other!r}, so rename it"
     # The workflow gives each new document to the group, and no run can undo that.
     if name == GPT_WORKFLOW:
-        if set(gpt_users(state)) - (set(local.paperless_gpt_members) - set(local.members)):
+        if unexpected_gpt_users(state, local):
             return f"{GPT_GROUP} has an unexpected user"
         # A wrong spelling of a name would hide a member in the group.
         if set(local.members) - {user["username"] for user in state.users}:
@@ -449,7 +452,7 @@ def save_workflow(client: Client, state: State, name: str | None) -> str:
     expected = next(w for w in WORKFLOWS if w["name"] == name)
     body = resolve_workflow(state, expected)[0]
     assert body is not None
-    found = next((w for w in state.workflows if w["name"] == name), None)
+    found = find_workflow(state, expected["name"])
     if found is None:
         client.call("POST", "/api/workflows/", body)
         return f"created workflow {name!r}"
@@ -458,12 +461,12 @@ def save_workflow(client: Client, state: State, name: str | None) -> str:
 
 
 def report_access(state: State, local: Local) -> list[str]:
-    """Return each superuser and group that only a person can correct.
+    """Return the access that only a person can correct: superusers, users of `paperless-gpt`
+    and groups.
 
     A member is never an expected superuser or service account, also when a list names them.
     """
     superusers_expected = set(local.superusers) - set(local.members)
-    robots = set(local.paperless_gpt_members) - set(local.members)
     found = [
         f"user {name} is a superuser that the policy does not expect"
         for name in (user["username"] for user in state.users if user["is_superuser"])
@@ -471,8 +474,7 @@ def report_access(state: State, local: Local) -> list[str]:
     ]
     found += [
         f"user {name} is in {GPT_GROUP}, and the policy does not expect it"
-        for name in gpt_users(state)
-        if name not in robots
+        for name in unexpected_gpt_users(state, local)
     ]
     known = (GROUP, GPT_GROUP)
     found += [
@@ -483,10 +485,12 @@ def report_access(state: State, local: Local) -> list[str]:
     return found
 
 
-def gpt_users(state: State) -> list[str]:
-    """Return the user names in `paperless-gpt`."""
+def unexpected_gpt_users(state: State, local: Local) -> list[str]:
+    """Return each user in `paperless-gpt` who is not a listed service account, or is a member."""
     identity = next((g["id"] for g in state.groups if g["name"] == GPT_GROUP), None)
-    return [user["username"] for user in state.users if identity in user["groups"]]
+    service_accounts = set(local.paperless_gpt_members) - set(local.members)
+    inside = [user["username"] for user in state.users if identity in user["groups"]]
+    return [name for name in inside if name not in service_accounts]
 
 
 def compare_objects(state: State, members: list[str], extra_members: list[str]) -> list[Difference]:
@@ -677,10 +681,12 @@ def run(command: str, local: Path) -> int:
         differences = apply(client, policy_local)
     else:
         differences = compare(read_state(client), policy_local)
-    differences += report_unowned(client)
-    if not differences:
+    # Print these first, so a failed read of the documents does not hide them.
+    status = report(differences)
+    unowned = report_unowned(client)
+    if not differences and not unowned:
         print("no differences")
-    return report(differences)
+    return max(status, report(unowned))
 
 
 def main(argv: list[str]) -> int:

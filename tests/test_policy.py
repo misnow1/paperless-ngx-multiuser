@@ -448,3 +448,16 @@ def test_a_bad_document_stops_the_tool(tmp_path: Path, path: str, bad: dict[str,
         result = run(write_local(tmp_path), server.url)
 
     assert_cannot_run(result, "unexpected reply")
+
+
+def test_a_failed_trash_read_keeps_the_other_differences(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies["/api/users/?page=1"] = page(user(2, "intruder", superuser=True))
+        server.replies[TRASH] = (504, {}, b"gateway timeout")
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "HTTP 504")
+    assert "user intruder is a superuser" in result.stdout
+    assert "no differences" not in result.stdout

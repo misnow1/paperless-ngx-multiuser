@@ -295,7 +295,7 @@ These limits apply:
 - `apply` sends a full list to Paperless, such as the groups of a user. A change that someone makes to that list at the same time can be lost.
 - The tool does not see the accounts `consumer` and `AnonymousUser`, because Paperless does not list them.
 - The tool does not check the permissions that a user holds directly or through another group.
-- `check` reads the whole trash with the text of each document. A very large trash can take more than 10 minutes, and then the tool stops.
+- The tool reads the whole trash with the text of each document, as the last step. The tool prints the other differences first. It exits with status 2 if the read takes more than 10 minutes, or if a proxy stops it sooner.
 
 ## Development
 
