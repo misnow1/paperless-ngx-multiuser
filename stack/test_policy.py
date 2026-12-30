@@ -432,6 +432,19 @@ def test_a_listed_superuser_blocks_sharing(family: Family) -> None:
     assert family.members() == [name]
 
 
+def test_a_listed_member_who_does_not_exist_blocks_sharing(family: Family) -> None:
+    # A wrong spelling of a superuser would else turn off the block for superusers.
+    family.list_members("nobody-by-this-name")
+    tag, tag_name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    text = f"{line('tag', tag, tag_name)} is not shared with Family"
+    assert f"{text} (blocked: a listed member is not in Paperless)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+
+
 def test_check_reports_an_inbox_tag_that_family_can_view(family: Family) -> None:
     group = family.add_group("Family", PERMISSIONS)
     family.list_members()
@@ -456,6 +469,9 @@ def test_check_reports_a_shared_tag_below_a_private_tag(family: Family) -> None:
     family.api.change("tags", of_member, owner=owner)
     inbox, inbox_name = family.add_object("tags", is_inbox_tag=True)
     below_inbox, below_inbox_name = family.add_object("tags", parent=inbox)
+    ownerless, ownerless_name = family.add_object("tags")
+    below_ownerless, below_ownerless_name = family.add_object("tags", parent=ownerless)
+    family.api.change("tags", ownerless, owner=None)
 
     result = family.run("apply")
 
@@ -465,6 +481,8 @@ def test_check_reports_a_shared_tag_below_a_private_tag(family: Family) -> None:
         f"{line('tag', between, between_name)} is below {ancestor}",
         f"{line('tag', child, child_name)} is below {ancestor}",
         f"{line('tag', below_inbox, below_inbox_name)} is below {line('tag', inbox, inbox_name)}",
+        f"{line('tag', below_ownerless, below_ownerless_name)} is below "
+        f"{line('tag', ownerless, ownerless_name)}",
     ):
         assert f"{text}, which the policy does not share" in result.stdout
     assert f"{child_name!r} is below {line('tag', between, between_name)}" not in result.stdout

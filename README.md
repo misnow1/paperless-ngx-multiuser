@@ -214,7 +214,8 @@ In these cases, `apply` does not do some fixes, and says that they are blocked:
 - With an extra permission, it adds no member, because the member would get that permission.
 - With an extra member, it adds no permission to the group, because that member would get it.
 - With an extra member, it shares no object, because that member would get access to it.
-- With a listed member who is a superuser, it shares no object, because it could be a daily account.
+- With a listed member who is a superuser, it shares no object, because that member could use the account for daily work.
+- With a listed member who is not in Paperless, it shares no object, because the name can be a wrong spelling.
 
 `check` also reports these objects, and `apply` leaves them. Correct them in Paperless:
 
