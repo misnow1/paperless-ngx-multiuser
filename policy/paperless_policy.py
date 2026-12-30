@@ -6,8 +6,11 @@
 """Compare a running Paperless with the access policy, and add what is missing.
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
+It shares, view only, the tags, correspondents and document types that a superuser owns,
+except inbox tags.
 
-It reads the URL and the token from PAPERLESS_URL and PAPERLESS_TOKEN.
+It reads the URL and the token from PAPERLESS_URL and PAPERLESS_TOKEN. The token must be from a
+superuser.
 """
 
 import argparse
@@ -23,27 +26,54 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-# The policy. Each codename is `<action>_<kind>`, as the Paperless API names a permission.
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of object that a member can add, and whose objects the policy shares."""
+
+    codename: str  # In a permission, such as `view_documenttype`.
+    api: str  # In a path and in `object_type` of the bulk endpoint.
+    label: str  # In a message.
+
+
+# The policy. `unshared` and `share` say which objects the group gets.
+# Each codename is `<action>_<kind>`, as the Paperless API names a permission.
 GROUP = "Family"
-EDITED = ("tag", "correspondent", "documenttype")
+EDITED = (
+    Kind("tag", "tags", "tag"),
+    Kind("correspondent", "correspondents", "correspondent"),
+    Kind("documenttype", "document_types", "document type"),
+)
 VIEWED = ("document", "note", "savedview", "customfield", "storagepath", "group")
 PERMISSIONS = frozenset(
-    [f"{action}_{kind}" for kind in EDITED for action in ("view", "add", "change")]
-    + [f"view_{kind}" for kind in VIEWED]
+    [f"{action}_{kind.codename}" for kind in EDITED for action in ("view", "add", "change")]
+    + [f"view_{codename}" for codename in VIEWED]
     # A member needs these three to save their own settings in the web interface.
     + [f"{action}_uisettings" for action in ("view", "add", "change")]
 )
 
 EXIT_CLEAN = 0
+# Why `apply` must not add access to the group.
+EXTRA_MEMBER = "the group has an extra member"
 EXIT_DIFFERENCES = 1
 EXIT_CANNOT_RUN = 2
 TIMEOUT = 60
+# One request for all objects of a kind. The order of pages is not stable for equal names.
+OBJECTS_QUERY = "full_perms=true&page_size=100000&"
 # The most characters of an error reply that a message shows.
 BODY_LIMIT = 2000
 
 
 class ToolError(Exception):
     """The tool cannot run. The message has no secret."""
+
+
+class HttpError(ToolError):
+    """Paperless refused a request. `status` is the HTTP status."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def load_members(path: Path) -> list[str]:
@@ -124,7 +154,8 @@ class Client:
             with self._opener.open(request, timeout=TIMEOUT) as response:
                 content = response.read()
         except urllib.error.HTTPError as error:
-            raise ToolError(f"{where} failed: HTTP {error.code} {self._reply(error)}") from None
+            message = f"{where} failed: HTTP {error.code} {self._reply(error)}"
+            raise HttpError(message, error.code) from None
         except (OSError, http.client.HTTPException) as error:
             reason = error.reason if isinstance(error, urllib.error.URLError) else error
             raise ToolError(f"cannot reach Paperless: {where}: {reason}") from None
@@ -141,7 +172,7 @@ class Client:
             return ""
         return body.replace(self._token, "***")[:BODY_LIMIT]
 
-    def get_all(self, path: str, fields: dict[str, type]) -> list[dict[str, Any]]:
+    def get_all(self, path: str, fields: dict[str, type], query: str = "") -> list[dict[str, Any]]:
         """Return the objects of every page, each with `fields`.
 
         It builds each page address itself, because a proxy can make the `next` address wrong.
@@ -149,7 +180,7 @@ class Client:
         results: list[dict[str, Any]] = []
         page = 1
         while True:
-            reply = self.call("GET", f"{path}?page={page}")
+            reply = self.call("GET", f"{path}?{query}page={page}")
             if not has_fields(reply, {"results": list}) or "next" not in reply:
                 raise ToolError(f"unexpected reply from GET {path}")
             if not all(has_fields(item, fields) for item in reply["results"]):
@@ -170,12 +201,91 @@ class State:
 
     group: dict[str, Any] | None
     users: list[dict[str, Any]]
+    # The objects of each edited kind, by its API name.
+    objects: dict[str, list[dict[str, Any]]]
+
+
+def require_superuser(client: Client) -> None:
+    """Stop unless the token is from a superuser.
+
+    Paperless shows any other user only some objects, so `check` could be wrongly clean.
+    """
+    message = "the token must be from a superuser"
+    try:
+        reply = client.call("GET", "/api/ui_settings/")
+    except HttpError as error:
+        # A user without view_uisettings cannot even ask.
+        if error.status == 403:
+            raise ToolError(f"{message}: {error}") from None
+        raise
+    if not has_fields(reply, {"user": dict}):
+        raise ToolError("unexpected reply from GET /api/ui_settings/")
+    if reply["user"].get("is_superuser") is not True:
+        raise ToolError(message)
 
 
 def read_state(client: Client) -> State:
     groups = client.get_all("/api/groups/", {"id": int, "name": str, "permissions": list})
-    users = client.get_all("/api/users/", {"id": int, "username": str, "groups": list})
-    return State(next((g for g in groups if g["name"] == GROUP), None), users)
+    fields = {"id": int, "username": str, "groups": list, "is_superuser": bool}
+    users = client.get_all("/api/users/", fields)
+    group = next((g for g in groups if g["name"] == GROUP), None)
+    return State(group, users, {kind.api: read_objects(client, kind) for kind in EDITED})
+
+
+def read_objects(client: Client, kind: Kind) -> list[dict[str, Any]]:
+    path = f"/api/{kind.api}/"
+    objects = client.get_all(path, {"id": int, "name": str, "permissions": dict}, OBJECTS_QUERY)
+    if not all(is_complete(item, kind) for item in objects):
+        raise ToolError(f"unexpected reply from GET {path}")
+    return objects
+
+
+def is_complete(item: dict[str, Any], kind: Kind) -> bool:
+    """Say whether an object has each value that the policy decides on."""
+    grants = item["permissions"]
+    return (
+        all(has_fields(grants.get(action), {"groups": list}) for action in ("view", "change"))
+        # No owner is null. A reply without the key is not the same, so look for the key.
+        and "owner" in item
+        and isinstance(item["owner"], int | None)
+        and (kind.codename != "tag" or is_complete_tag(item))
+    )
+
+
+def is_complete_tag(item: dict[str, Any]) -> bool:
+    return (
+        isinstance(item.get("is_inbox_tag"), bool)
+        # As for the owner, no parent is null.
+        and "parent" in item
+        and isinstance(item["parent"], int | None)
+    )
+
+
+def superusers(state: State) -> set[int]:
+    return {user["id"] for user in state.users if user["is_superuser"]}
+
+
+def family_can(state: State, item: dict[str, Any], action: str) -> bool:
+    """Say whether the group has a grant on the object."""
+    return state.group is not None and state.group["id"] in item["permissions"][action]["groups"]
+
+
+def unshared(state: State, kind: Kind) -> list[dict[str, Any]]:
+    """Return each object that the policy shares and that the group cannot view.
+
+    An inbox tag goes on each new document of a user who can view it, so it stays private.
+    """
+    owners = superusers(state)
+    return [
+        item
+        for item in state.objects[kind.api]
+        if is_shared_by_policy(item, owners) and not family_can(state, item, "view")
+    ]
+
+
+def is_shared_by_policy(item: dict[str, Any], owners: set[int]) -> bool:
+    """Say whether the group gets this object. `owners` has the ID of each superuser."""
+    return item["owner"] in owners and not item.get("is_inbox_tag")
 
 
 @dataclass(frozen=True)
@@ -183,10 +293,11 @@ class Difference:
     """One way that Paperless differs from the policy, and what `apply` can do about it."""
 
     text: str
-    # "group" creates the group, "permissions" adds to it and "member" adds `user` to it.
-    # None means that only a person can change this.
-    fix: Literal["group", "permissions", "member"] | None = None
-    user: str | None = None
+    # "group" creates the group, "permissions" adds to it and "member" adds a user to it.
+    # "share" gives the group the objects of one kind. None means that only a person can fix it.
+    fix: Literal["group", "permissions", "member", "share"] | None = None
+    # The user name for "member", and the API name of the kind for "share".
+    target: str | None = None
     # Why `apply` must not do the fix now.
     blocked: str | None = None
 
@@ -204,7 +315,87 @@ def compare(state: State, members: list[str]) -> list[Difference]:
         *compare_members(members, by_name, inside, extra_permissions),
         *(Difference(f"group {GROUP} has the extra permission {p}") for p in extra_permissions),
         *(Difference(f"group {GROUP} has the extra member {m}") for m in extra_members),
+        *compare_objects(state, members, extra_members),
     ]
+
+
+def compare_objects(state: State, members: list[str], extra_members: list[str]) -> list[Difference]:
+    blocked = block_sharing(state, members, extra_members)
+    owners = superusers(state)
+    differences: list[Difference] = []
+    for kind in EDITED:
+        differences += (
+            Difference(
+                f"{describe(kind, item)} is not shared with {GROUP}", "share", kind.api, blocked
+            )
+            for item in unshared(state, kind)
+        )
+        for item in state.objects[kind.api]:
+            differences += map(Difference, report_object(state, kind, item, owners))
+    return [*differences, *map(Difference, report_parents(state))]
+
+
+def block_sharing(state: State, members: list[str], extra_members: list[str]) -> str | None:
+    """Return why `apply` must not share an object now."""
+    # A grant to the group also reaches a member that the policy does not list.
+    if extra_members:
+        return EXTRA_MEMBER
+    # A superuser among the members is a daily account that was not yet changed. `apply` would
+    # share all that it owns, and no run can undo that.
+    listed = [u for u in state.users if u["username"] in members]
+    if any(u["is_superuser"] for u in listed):
+        return "a listed member is a superuser"
+    # A wrong spelling of a name would hide such an account.
+    if len(listed) < len(members):
+        return "a listed member is not in Paperless"
+    return None
+
+
+def report_object(state: State, kind: Kind, item: dict[str, Any], owners: set[int]) -> list[str]:
+    """Return each problem of one object that only a person can correct."""
+    found = []
+    # Each member can change an object with no owner.
+    if item["owner"] is None:
+        found.append(f"{describe(kind, item)} has no owner")
+    elif item["owner"] in owners and family_can(state, item, "change"):
+        found.append(f"{GROUP} can change {describe(kind, item)}")
+    # An inbox tag goes on each new document of a user who can view it.
+    if item.get("is_inbox_tag") and family_can(state, item, "view"):
+        found.append(f"{GROUP} can view the inbox {describe(kind, item)}")
+    return found
+
+
+def report_parents(state: State) -> list[str]:
+    """Report each shared tag that is below a tag that the policy does not share.
+
+    Paperless puts each parent of a tag on a document, also a parent that the user cannot view.
+    The owner of a parent can also move it, and that changes each document that has the tag.
+    """
+    kind = next(k for k in EDITED if k.codename == "tag")
+    tags = {item["id"]: item for item in state.objects[kind.api]}
+    owners = superusers(state)
+    found = []
+    for item in tags.values():
+        if not is_shared_by_policy(item, owners):
+            continue
+        for parent in ancestors(item, tags):
+            if not is_shared_by_policy(parent, owners):
+                text = f"{describe(kind, item)} is below {describe(kind, parent)}"
+                found.append(f"{text}, which the policy does not share")
+    return found
+
+
+def ancestors(item: dict[str, Any], tags: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    while item["parent"] in tags and tags[item["parent"]] not in found:
+        item = tags[item["parent"]]
+        found.append(item)
+    return found
+
+
+def describe(kind: Kind, item: dict[str, Any]) -> str:
+    # A user chooses the name. repr keeps it on one line, with no control character.
+    return f"{kind.label} {item['id']} {item['name']!r}"
 
 
 def compare_group(
@@ -216,7 +407,7 @@ def compare_group(
     if not missing:
         return []
     # A new permission of the group also reaches a member that the policy does not list.
-    blocked = "the group has an extra member" if extra_members else None
+    blocked = EXTRA_MEMBER if extra_members else None
     text = f"group {GROUP} lacks {', '.join(missing)}"
     return [Difference(text, "permissions", blocked=blocked)]
 
@@ -242,21 +433,41 @@ def compare_members(
 def apply_fix(client: Client, state: State, difference: Difference) -> str:
     """Add what one difference lacks, and say what it did.
 
-    A PATCH replaces a whole list, so it sends the current list with the new entries.
+    A PATCH replaces a whole list, so it sends the current list with the new entries. The bulk
+    endpoint with `merge` only adds grants, and with no `owner` it keeps each owner. One "share"
+    fix shares each unshared object of its kind.
     """
     if difference.fix == "group":
         body = {"name": GROUP, "permissions": sorted(PERMISSIONS)}
         client.call("POST", "/api/groups/", body)
         return f"created group {GROUP}"
     assert state.group is not None
+    if difference.fix == "share":
+        return share(client, state, difference.target)
     if difference.fix == "permissions":
         permissions = sorted(PERMISSIONS | set(state.group["permissions"]))
         client.call("PATCH", f"/api/groups/{state.group['id']}/", {"permissions": permissions})
         return f"added the missing permissions to group {GROUP}"
-    user = next(u for u in state.users if u["username"] == difference.user)
+    user = next(u for u in state.users if u["username"] == difference.target)
     groups = [*user["groups"], state.group["id"]]
     client.call("PATCH", f"/api/users/{user['id']}/", {"groups": groups})
-    return f"added user {difference.user} to {GROUP}"
+    return f"added user {difference.target} to {GROUP}"
+
+
+def share(client: Client, state: State, api: str | None) -> str:
+    """Give the group view on each object of one kind that the policy shares."""
+    assert state.group is not None
+    kind = next(k for k in EDITED if k.api == api)
+    ids = [item["id"] for item in unshared(state, kind)]
+    body = {
+        "object_type": kind.api,
+        "objects": ids,
+        "operation": "set_permissions",
+        "merge": True,
+        "permissions": {"view": {"groups": [state.group["id"]]}},
+    }
+    client.call("POST", "/api/bulk_edit_objects/", body)
+    return f"shared {len(ids)} {kind.label}(s) with {GROUP}"
 
 
 def apply(client: Client, members: list[str]) -> list[Difference]:
@@ -268,12 +479,14 @@ def apply(client: Client, members: list[str]) -> list[Difference]:
     while True:
         state = read_state(client)
         differences = compare(state, members)
-        ready = [d for d in differences if d.fix and not d.blocked and (d.fix, d.user) not in tried]
+        ready = [
+            d for d in differences if d.fix and not d.blocked and (d.fix, d.target) not in tried
+        ]
         if not ready:
             return differences
         first = ready[0]
         assert first.fix is not None
-        tried.add((first.fix, first.user))
+        tried.add((first.fix, first.target))
         print(f"done: {apply_fix(client, state, first)}", flush=True)
 
 
@@ -287,6 +500,7 @@ def report(differences: list[Difference]) -> int:
 def run(command: str, local: Path) -> int:
     members = load_members(local)
     client = Client(read_url(), read_token())
+    require_superuser(client)
     if command == "apply":
         differences = apply(client, members)
     else:

@@ -7,12 +7,14 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 
 from stack.api import Api
 from stack.compose import ROOT
 from stack.conftest import Stack
+from tests.test_pre_consume import INKED, make_pdf
 
 SCRIPT = ROOT / "policy" / "paperless_policy.py"
 # The permissions that the policy gives `Family`. This list is apart from the one in the tool, so
@@ -39,6 +41,8 @@ PERMISSIONS = sorted(
         "view_uisettings",
     ]
 )
+# The kinds of objects that the policy shares: the name in the API, and the name in the output.
+SHARED = (("tags", "tag"), ("correspondents", "correspondent"), ("document_types", "document type"))
 
 
 class Family:
@@ -62,6 +66,15 @@ class Family:
         identity = self.api.add_group(name, permissions)
         self.made.append(f"/api/groups/{identity}/")
         return identity
+
+    def add_object(self, kind: str, **fields: Any) -> tuple[int, str]:
+        name = f"shared-{secrets.token_hex(4)}"
+        identity = self.api.add_object(kind, name, **fields)
+        self.made.append(f"/api/{kind}/{identity}/")
+        return identity, name
+
+    def as_member(self, name: str) -> Api:
+        return Api(self.url, self.password, name)
 
     def list_members(self, *names: str) -> None:
         self.local.write_text(f"members = [{', '.join(repr(name) for name in names)}]\n")
@@ -92,7 +105,9 @@ class Family:
             self.api.delete(f"/api/groups/{group['id']}/")
         # A test can make `Family` itself, so its path can be gone.
         gone = f"/api/groups/{group['id']}/" if group else None
-        for path in self.made:
+        # Newest first: the delete of a parent tag also deletes its child, and objects go
+        # before their owners.
+        for path in reversed(self.made):
             if path != gone:
                 self.api.delete(path)
 
@@ -206,6 +221,271 @@ def test_a_member_can_save_their_settings_and_list_the_groups(family: Family) ->
     member.save_ui_settings({"permissions": {"default_view_groups": []}})
 
     assert "Family" in [group["name"] for group in member.groups()]
+
+
+def grants(found: dict[str, Any], action: str) -> tuple[set[int], set[int]]:
+    entry = found["permissions"][action]
+    return set(entry["users"]), set(entry["groups"])
+
+
+def line(label: str, identity: int, name: str) -> str:
+    return f"{label} {identity} {name!r}"
+
+
+def test_apply_shares_each_object_of_a_superuser_with_view_only(family: Family) -> None:
+    family.list_members()
+    made = [(kind, label, *family.add_object(kind)) for kind, label in SHARED]
+    child = family.add_object("tags", parent=made[0][2])
+    made.append(("tags", "tag", *child))
+
+    before = family.run("check")
+    assert before.returncode == 1, before.stderr
+    assert "group Family is missing" in before.stdout
+    for _, label, identity, name in made:
+        assert f"{line(label, identity, name)} is not shared with Family" in before.stdout
+    for kind, _, identity, _ in made:
+        assert grants(family.api.get_object(kind, identity), "view") == (set(), set())
+
+    applied = family.run("apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    group = family.group()
+    assert group is not None
+    for kind, _, identity, _ in made:
+        found = family.api.get_object(kind, identity)
+        assert grants(found, "view") == (set(), {group["id"]})
+        assert grants(found, "change") == (set(), set())
+
+    again = family.run("apply")
+    assert (again.returncode, again.stdout) == (0, "no differences\n")
+
+
+def test_apply_does_not_share_what_is_private(family: Family) -> None:
+    owner = family.user(family.add_user())["id"]
+    family.list_members()
+    private = [("tags", *family.add_object("tags", is_inbox_tag=True))]
+    ownerless = []
+    for kind, label in SHARED:
+        member, name = family.add_object(kind)
+        family.api.change(kind, member, owner=owner)
+        private.append((kind, member, name))
+        identity, name = family.add_object(kind)
+        family.api.change(kind, identity, owner=None)
+        private.append((kind, identity, name))
+        ownerless.append(line(label, identity, name))
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    for kind, identity, name in private:
+        assert grants(family.api.get_object(kind, identity), "view") == (set(), set())
+        assert f"{name!r} is not shared" not in result.stdout
+    for text in ownerless:
+        assert f"{text} has no owner" in result.stdout
+
+
+def test_check_reports_what_family_can_change(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    family.list_members()
+    changeable = []
+    for kind, label in SHARED:
+        identity, name = family.add_object(kind)
+        family.api.change(kind, identity, set_permissions={"change": {"groups": [group]}})
+        changeable.append((kind, identity, line(label, identity, name)))
+    inbox, inbox_name = family.add_object("tags", is_inbox_tag=True)
+    family.api.change("tags", inbox, set_permissions={"change": {"groups": [group]}})
+    changeable.append(("tags", inbox, line("tag", inbox, inbox_name)))
+
+    checked = family.run("check")
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    assert all(f"Family can change {text}" in checked.stdout for _, _, text in changeable)
+    for kind, identity, text in changeable:
+        assert f"Family can change {text}" in result.stdout
+        assert grants(family.api.get_object(kind, identity), "change") == (set(), {group})
+
+
+def test_apply_keeps_owners_and_grants(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    other = family.add_group(f"other-{secrets.token_hex(4)}", [])
+    reader = family.user(family.add_user())["id"]
+    family.list_members()
+    made = []
+    for kind, _ in SHARED:
+        identity, _ = family.add_object(kind)
+        family.api.change(
+            kind,
+            identity,
+            set_permissions={
+                "view": {"users": [reader], "groups": [other]},
+                "change": {"users": [reader], "groups": [other]},
+            },
+        )
+        made.append((kind, identity, family.api.get_object(kind, identity)["owner"]))
+
+    result = family.run("apply")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    for kind, identity, owner in made:
+        found = family.api.get_object(kind, identity)
+        assert found["owner"] == owner
+        assert grants(found, "view") == ({reader}, {other, group})
+        assert grants(found, "change") == ({reader}, {other})
+
+
+def test_a_member_sees_a_shared_tag_and_cannot_change_it(family: Family) -> None:
+    name = family.add_user()
+    family.list_members(name)
+    tag, tag_name = family.add_object("tags")
+    result = family.run("apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = family.as_member(name)
+    own = member.add_object("tags", f"own-{secrets.token_hex(4)}")
+    family.made.append(f"/api/tags/{own}/")
+
+    assert member.get_object("tags", tag)["name"] == tag_name
+    for change in ({"name": f"renamed-{tag}"}, {"parent": own}):
+        with pytest.raises(HTTPError) as error:
+            member.change("tags", tag, **change)
+        assert error.value.code == 403
+
+    found = family.api.get_object("tags", tag)
+    assert (found["name"], found["parent"]) == (tag_name, None)
+
+
+def test_a_shared_tag_does_not_show_a_private_document(
+    family: Family, stack: Stack, tmp_path: Path
+) -> None:
+    name = family.add_user()
+    family.list_members(name)
+    tag, _ = family.add_object("tags")
+    scan = tmp_path / "private.pdf"
+    # A width of its own, so Paperless does not see a duplicate.
+    make_pdf([(550, INKED)]).save(scan)
+    stack.consume("alice", "policy-private.pdf", scan.read_bytes())
+    document = stack.wait_for_document("policy-private")
+    family.api.change("documents", document["id"], tags=[tag])
+
+    result = family.run("apply")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = family.as_member(name)
+    assert member.get_object("tags", tag)["id"] == tag
+    assert member.find_document("policy-private") is None
+    with pytest.raises(HTTPError) as error:
+        member.get_object("documents", document["id"])
+    assert error.value.code == 404
+    assert family.api.get_object("documents", document["id"])["tags"] == [tag]
+
+
+def test_an_extra_member_blocks_sharing(family: Family) -> None:
+    identity = family.add_group("Family", PERMISSIONS)
+    family.add_user(groups=[identity])
+    family.list_members()
+    tag, name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    text = f"{line('tag', tag, name)} is not shared with Family"
+    assert f"{text} (blocked: the group has an extra member)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+
+
+def test_an_extra_permission_does_not_block_sharing(family: Family) -> None:
+    identity = family.add_group("Family", [*PERMISSIONS, "delete_document"])
+    family.list_members()
+    tag, _ = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), {identity})
+
+
+@pytest.mark.parametrize("permissions", [[], ["view_user", "view_group", "view_uisettings"]])
+def test_a_token_that_is_not_from_a_superuser_is_refused(
+    family: Family, permissions: list[str]
+) -> None:
+    name = family.add_user(user_permissions=permissions)
+    family.list_members()
+    family.token = family.as_member(name).new_token()
+
+    result = family.run("check")
+
+    assert result.returncode == 2, result.stderr
+    assert "the token must be from a superuser" in result.stderr
+
+
+def test_a_listed_superuser_blocks_sharing(family: Family) -> None:
+    name = family.add_user(is_superuser=True)
+    family.list_members(name)
+    tag, tag_name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    text = f"{line('tag', tag, tag_name)} is not shared with Family"
+    assert f"{text} (blocked: a listed member is a superuser)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+    # The rest of the policy still applies.
+    assert family.members() == [name]
+
+
+def test_a_listed_member_who_does_not_exist_blocks_sharing(family: Family) -> None:
+    # A wrong spelling of a superuser would else turn off the block for superusers.
+    family.list_members("nobody-by-this-name")
+    tag, tag_name = family.add_object("tags")
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    text = f"{line('tag', tag, tag_name)} is not shared with Family"
+    assert f"{text} (blocked: a listed member is not in Paperless)" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), set())
+
+
+def test_check_reports_an_inbox_tag_that_family_can_view(family: Family) -> None:
+    group = family.add_group("Family", PERMISSIONS)
+    family.list_members()
+    tag, name = family.add_object("tags", is_inbox_tag=True)
+    family.api.change("tags", tag, set_permissions={"view": {"groups": [group]}})
+
+    checked = family.run("check")
+    applied = family.run("apply")
+
+    for result in (checked, applied):
+        assert result.returncode == 1, result.stderr
+        assert f"Family can view the inbox {line('tag', tag, name)}" in result.stdout
+    assert grants(family.api.get_object("tags", tag), "view") == (set(), {group})
+
+
+def test_check_reports_a_shared_tag_below_a_private_tag(family: Family) -> None:
+    owner = family.user(family.add_user())["id"]
+    family.list_members()
+    of_member, member_name = family.add_object("tags")
+    between, between_name = family.add_object("tags", parent=of_member)
+    child, child_name = family.add_object("tags", parent=between)
+    family.api.change("tags", of_member, owner=owner)
+    inbox, inbox_name = family.add_object("tags", is_inbox_tag=True)
+    below_inbox, below_inbox_name = family.add_object("tags", parent=inbox)
+    ownerless, ownerless_name = family.add_object("tags")
+    below_ownerless, below_ownerless_name = family.add_object("tags", parent=ownerless)
+    family.api.change("tags", ownerless, owner=None)
+
+    result = family.run("apply")
+
+    assert result.returncode == 1, result.stderr
+    ancestor = line("tag", of_member, member_name)
+    for text in (
+        f"{line('tag', between, between_name)} is below {ancestor}",
+        f"{line('tag', child, child_name)} is below {ancestor}",
+        f"{line('tag', below_inbox, below_inbox_name)} is below {line('tag', inbox, inbox_name)}",
+        f"{line('tag', below_ownerless, below_ownerless_name)} is below "
+        f"{line('tag', ownerless, ownerless_name)}",
+    ):
+        assert f"{text}, which the policy does not share" in result.stdout
+    assert f"{child_name!r} is below {line('tag', between, between_name)}" not in result.stdout
 
 
 def test_the_script_runs_by_its_path(family: Family) -> None:

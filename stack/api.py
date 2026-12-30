@@ -72,6 +72,18 @@ class Api:
         """Return a new API token for the user of this client."""
         return str(json.loads(self._call("/api/profile/generate_auth_token/", {})))
 
+    def add_object(self, kind: str, name: str, **fields: Any) -> int:
+        """Make a tag, correspondent or document type. `kind` is its name in the API."""
+        return int(json.loads(self._call(f"/api/{kind}/", {"name": name} | fields))["id"])
+
+    def get_object(self, kind: str, identity: int) -> dict[str, Any]:
+        content = self._call(f"/api/{kind}/{identity}/?full_perms=true")
+        result: dict[str, Any] = json.loads(content)
+        return result
+
+    def change(self, kind: str, identity: int, **fields: Any) -> None:
+        self._call(f"/api/{kind}/{identity}/", fields, method="PATCH")
+
     def save_ui_settings(self, settings: dict[str, Any]) -> None:
         self._call("/api/ui_settings/", {"settings": settings})
 

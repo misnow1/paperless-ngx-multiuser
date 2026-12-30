@@ -123,7 +123,7 @@ A new scan that you did not import is the better test.
 
 ## Access policy
 
-[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and adds what is missing. The policy is at the top of the file.
+[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and adds what is missing. The script states the policy.
 
 Now the policy has one group, `Family`:
 
@@ -135,12 +135,20 @@ Now the policy has one group, `Family`:
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
 
+A member can change their own tags, correspondents and document types, and those with no owner.
+
+The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
+
+Each member then sees the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
+
+Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing while a listed member is a superuser. It cannot see a daily account that the list does not name.
+
 ### Set up
 
 1. Install [uv](https://docs.astral.sh/uv/). The script needs Python 3.14, and uv gets it.
 2. Copy [policy/local.example.toml](policy/local.example.toml) to `policy/local.toml`. Write the user names of the members in it. Git ignores this file.
 3. Make the users in Paperless. The tool does not make users.
-4. Sign in to Paperless as a superuser, and copy the API token from your profile.
+4. Sign in to Paperless as a superuser, and copy the API token from your profile. The tool refuses the token of a user who is not a superuser. Such a user does not see all objects.
 5. Set the address and the token in your shell. The first command waits for you to paste the token, and keeps it out of the shell history.
 
 ```sh
@@ -166,16 +174,57 @@ Run the script by its path, or with `uv run --script`. Do not run it with `pytho
 | 1 | Differences are left |
 | 2 | The tool cannot run |
 
+### Publish an object
+
+To publish a tag, correspondent or document type, do these steps:
+
+1. In the web interface, make the superuser the owner of the object.
+2. Run `apply`.
+
+Until `apply` runs, the former owner can lose access to the object. After it, the former owner can no longer change it. Paperless refuses the new owner when the superuser already owns an object of that kind with the same name.
+
+Publish each parent of a nested tag too. Paperless puts the parents of a tag on a document, also a parent that the user cannot view. Do not put a shared tag below an inbox tag or below the tag of a member. A member who changes the parent of their own tag also changes the documents of others that have it.
+
+### Private inbox tags
+
+Each member can make their own inbox tag, such as `TODO`:
+
+1. Sign in as that member.
+2. Make a tag, and turn on **Inbox tag**.
+3. Under **Settings > Permissions**, do not select `Family` as a default view group or default edit group.
+
+Paperless puts the tag on the new documents of users who can view it. A superuser can view each tag, so the documents of a superuser get each inbox tag. A document with no owner also gets each inbox tag.
+
+### Before you apply
+
+Paperless uses a shared tag, correspondent or document type on the new documents of each member. A matching rule of such an object thus also matches the documents of others.
+
+A workflow can act on these matches. It can thus give other users access to a private document, or send it out of Paperless.
+
+Run `check`, and review each object that it lists. Look at its matching rule, both for what it matches and for what it shows. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
+
 ### What `apply` does not change
 
 The tool only adds access. It never deletes an object, removes a grant or changes an owner.
 
 `check` also reports a permission or a member of `Family` that the policy does not list. `apply` leaves it. Remove it in Paperless, or add it to the policy.
 
-While such access is there, `apply` does not do some fixes, and says that they are blocked:
+In these cases, `apply` does not do some fixes, and says that they are blocked:
 
 - With an extra permission, it adds no member, because the member would get that permission.
 - With an extra member, it adds no permission to the group, because that member would get it.
+- With an extra member, it shares no object, because that member would get access to it.
+- With a listed member who is a superuser, it shares no object, because that member could use the account for daily work.
+- With a listed member who is not in Paperless, it shares no object, because the name can be a wrong spelling.
+
+`check` also reports these objects, and `apply` leaves them. Correct them in Paperless:
+
+- a tag, correspondent or document type with no owner, which each member can change
+- an object of a superuser that `Family` can change
+- an inbox tag that `Family` can view, which goes on the new documents of each member
+- a shared tag below a tag that the policy does not share
+
+`check` does not report a change grant to one user or to another group.
 
 These limits apply:
 
@@ -201,7 +250,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The same suite also runs the policy tool against a small server in the test container. These tests cover bad input and bad replies.
+The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check and the output.
 
 The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
