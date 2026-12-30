@@ -151,7 +151,7 @@ These permissions stay with the superuser: delete tags, correspondents and docum
 
 The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
 
-`apply` also gives the group `paperless-gpt` view, and no change, on each of these objects. The service account of paperless-gpt finds documents by their tags, and chooses among the correspondents and document types that it can view. It gets no grant when the group does not exist.
+`apply` also gives the group `paperless-gpt` view, and no change, on each of these objects. The service account of paperless-gpt finds documents by their tags. It chooses among the correspondents and document types that it can view. A grant works only when the account also has the permissions `view_tag`, `view_correspondent` and `view_documenttype`. The tool does not check them. It makes no grant when the group does not exist.
 
 Each member and the service account then see the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
 
@@ -291,7 +291,7 @@ In these cases, `apply` does not do some fixes, and says that they are blocked:
 - a user in `paperless-gpt` that `paperless_gpt_members` does not list, or that is a listed member
 - a group other than `Family` and `paperless-gpt`
 
-`check` does not report a change grant to one user or to another group.
+`check` does not report a change grant to one user or to another group. It also does not report an inbox tag that `paperless-gpt` can view.
 
 These limits apply:
 

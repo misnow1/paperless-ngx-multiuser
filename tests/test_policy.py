@@ -510,7 +510,7 @@ def test_check_reports_no_grant_to_paperless_gpt_without_the_group(tmp_path: Pat
             "a listed member is a superuser",
         ),
         (b'members = ["alice"]\n', (), "a listed member is not in Paperless"),
-        (b"members = []\n", (in_group(2, "bob", 7),), "the group has an extra member"),
+        (b"members = []\n", (in_group(2, "bob", 7),), "Family has an extra member"),
     ],
 )
 def test_a_grant_to_paperless_gpt_is_blocked_as_one_to_family_is(

@@ -551,7 +551,9 @@ def test_the_script_runs_by_its_path(family: Family) -> None:
 
 def test_apply_shares_each_object_of_a_superuser_with_paperless_gpt(family: Family) -> None:
     group = family.gpt()
-    robot = family.add_user(groups=[group])
+    # A grant works only when the account also has the permission to view the kind.
+    views = ["view_tag", "view_correspondent", "view_documenttype"]
+    robot = family.add_user(groups=[group], user_permissions=views)
     name = family.add_user()
     family.list_members(name, robots=(robot,))
     made = [(kind, label, *family.add_object(kind)) for kind, label in SHARED]
@@ -566,7 +568,8 @@ def test_apply_shares_each_object_of_a_superuser_with_paperless_gpt(family: Fami
     assert "with paperless-gpt" in applied.stdout, applied.stdout + applied.stderr
     assert "is not shared with" not in family.run("check").stdout
     for kind, _, identity, _ in made:
-        grants = family.api.get_object(kind, identity)["permissions"]
-        assert group in grants["view"]["groups"]
-        assert group not in grants["change"]["groups"]
+        found = family.api.get_object(kind, identity)
+        assert group in grants(found, "view")[1]
+        assert group not in grants(found, "change")[1]
+        assert family.as_member(robot).get_object(kind, identity)["id"] == identity
     assert group not in family.api.get_object("tags", inbox)["permissions"]["view"]["groups"]

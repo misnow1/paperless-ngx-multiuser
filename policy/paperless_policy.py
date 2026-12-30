@@ -217,7 +217,7 @@ def group_can(group: dict[str, Any] | None, item: dict[str, Any], action: str) -
 
 
 def unshared(state: State, kind: Kind, group: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Return each object that the policy shares and that the group cannot view.
+    """Return each object that the policy shares and that one group cannot view.
 
     An inbox tag goes on each new document of a user who can view it, so it stays private.
     """
@@ -230,7 +230,7 @@ def unshared(state: State, kind: Kind, group: dict[str, Any] | None) -> list[dic
 
 
 def is_shared_by_policy(item: dict[str, Any], owners: set[int]) -> bool:
-    """Say whether the group gets this object. `owners` has the ID of each superuser."""
+    """Say whether a group gets this object. `owners` has the ID of each superuser."""
     return item["owner"] in owners and not item.get("is_inbox_tag")
 
 
@@ -358,7 +358,8 @@ def report_access(state: State, local: Local) -> list[str]:
 
 def unexpected_gpt_users(state: State, local: Local) -> list[str]:
     """Return each user in `paperless-gpt` who is not a listed service account, or is a member."""
-    identity = next((g["id"] for g in state.groups if g["name"] == GPT_GROUP), None)
+    group = find_group(state, GPT_GROUP)
+    identity = group["id"] if group else None
     service_accounts = set(local.paperless_gpt_members) - set(local.members)
     inside = [user["username"] for user in state.users if identity in user["groups"]]
     return [name for name in inside if name not in service_accounts]
@@ -388,7 +389,12 @@ def compare_gpt_objects(state: State, local: Local, extra_members: list[str]) ->
     group = find_group(state, GPT_GROUP)
     if group is None:
         return []
+    # The grants wait for the same things as those to `Family`, so that one reviewed list of members
+    # decides when the tool shares.
     blocked = block_sharing(state, local.members, extra_members)
+    if blocked == EXTRA_MEMBER:
+        # Each line names `paperless-gpt`, so name the group that has the extra member.
+        blocked = f"{GROUP} has an extra member"
     if unexpected_gpt_users(state, local):
         blocked = f"{GPT_GROUP} has an unexpected user"
     return [
@@ -500,7 +506,7 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
 
     A PATCH replaces a whole list, so it sends the current list with the new entries. The bulk
     endpoint with `merge` only adds grants, and with no `owner` it keeps each owner. One "share"
-    fix shares each unshared object of its kind.
+    or "gpt-share" fix shares each unshared object of its kind with one group.
     """
     if difference.fix in SHARED_WITH:
         return share(client, state, SHARED_WITH[difference.fix], difference.target)
