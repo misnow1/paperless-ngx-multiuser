@@ -130,12 +130,26 @@ Now the policy has one group, `Family`:
 | Kind | `Family` can |
 |---|---|
 | Tags, correspondents and document types | View, add and change |
-| Documents, notes, saved views, custom fields, storage paths and groups | View |
+| Documents and saved views | View, add, change and delete |
+| Notes | View, add and delete |
+| Custom fields, storage paths and groups | View |
 | UI settings | View, add and change |
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
 
-A member can change their own tags, correspondents and document types, and those with no owner.
+Paperless limits each action on a document or saved view to these:
+
+- the objects that the member owns
+- the objects with a grant for that action, to the member or to a group of the member
+- the objects with no owner
+
+A grant for change does not allow delete. To add or delete a note, a member must be able to change the document. A member can change their own tags, correspondents and document types, and those with no owner.
+
+These rights stay with the superuser: delete tags, correspondents and document types, change custom fields and storage paths, and view the task list.
+
+### Documents with no owner
+
+Each member can view, change and delete a document with no owner. When a member empties the trash, Paperless deletes such documents for good. A member can also take such a document and make it private. A deleted user leaves their documents with no owner. A saved view with no owner also lets each member change and delete it.
 
 The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
 
@@ -201,6 +215,12 @@ Paperless uses a shared tag, correspondent or document type on the new documents
 
 A workflow can act on these matches. It can thus give other users access to a private document, or send it out of Paperless.
 
+Do these steps first:
+
+1. Give each document and saved view an owner. The tool does not report those with no owner.
+2. Look in the trash for documents with no owner. Restore each one, set its owner and delete it again. Or delete it for good as the superuser.
+3. Review each change grant on a document or saved view, and each workflow that assigns one. `apply` makes these grants work, and `check` does not report them.
+
 Run `check`, and review each object that it lists. Look at its matching rule, both for what it matches and for what it shows. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
 
 ### What `apply` does not change
@@ -252,7 +272,7 @@ There are two test suites. The script tests run `pre-consume.sh` in a throwaway 
 
 The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Then it acts as a member, to check which documents and saved views a member can change. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

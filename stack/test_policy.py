@@ -22,13 +22,21 @@ SCRIPT = ROOT / "policy" / "paperless_policy.py"
 PERMISSIONS = sorted(
     [
         "add_correspondent",
+        "add_document",
         "add_documenttype",
+        "add_note",
+        "add_savedview",
         "add_tag",
         "add_uisettings",
         "change_correspondent",
+        "change_document",
         "change_documenttype",
+        "change_savedview",
         "change_tag",
         "change_uisettings",
+        "delete_document",
+        "delete_note",
+        "delete_savedview",
         "view_correspondent",
         "view_customfield",
         "view_document",
@@ -146,7 +154,7 @@ def test_apply_creates_the_group_and_check_is_then_clean(family: Family) -> None
 
 def test_a_member_keeps_other_groups_and_permissions(family: Family) -> None:
     other = family.add_group(f"other-{secrets.token_hex(4)}", ["view_tag"])
-    name = family.add_user(groups=[other], user_permissions=["add_note"])
+    name = family.add_user(groups=[other], user_permissions=["delete_tag"])
     family.list_members(name)
 
     result = family.run("apply")
@@ -155,7 +163,7 @@ def test_a_member_keeps_other_groups_and_permissions(family: Family) -> None:
     group = family.group()
     assert group is not None
     assert sorted(family.user(name)["groups"]) == sorted([other, group["id"]])
-    assert family.user(name)["user_permissions"] == ["add_note"]
+    assert family.user(name)["user_permissions"] == ["delete_tag"]
 
 
 def test_apply_adds_the_missing_permissions(family: Family) -> None:
@@ -182,17 +190,17 @@ def test_a_listed_member_who_does_not_exist_is_reported(family: Family) -> None:
 
 
 def test_an_extra_permission_stays_and_no_member_is_added(family: Family) -> None:
-    family.add_group("Family", [*PERMISSIONS, "delete_document"])
+    family.add_group("Family", [*PERMISSIONS, "delete_tag"])
     family.list_members(family.add_user())
 
     result = family.run("apply")
 
     assert result.returncode == 1, result.stderr
-    assert "group Family has the extra permission delete_document" in result.stdout
+    assert "group Family has the extra permission delete_tag" in result.stdout
     assert "(blocked: the group has an extra permission)" in result.stdout
     group = family.group()
     assert group is not None
-    assert "delete_document" in group["permissions"]
+    assert "delete_tag" in group["permissions"]
     assert family.members() == []
 
 
@@ -393,7 +401,7 @@ def test_an_extra_member_blocks_sharing(family: Family) -> None:
 
 
 def test_an_extra_permission_does_not_block_sharing(family: Family) -> None:
-    identity = family.add_group("Family", [*PERMISSIONS, "delete_document"])
+    identity = family.add_group("Family", [*PERMISSIONS, "delete_tag"])
     family.list_members()
     tag, _ = family.add_object("tags")
 
