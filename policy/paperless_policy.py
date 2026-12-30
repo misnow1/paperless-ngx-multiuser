@@ -39,14 +39,24 @@ class Kind:
 # The policy. `unshared` and `share` say which objects the group gets.
 # Each codename is `<action>_<kind>`, as the Paperless API names a permission.
 GROUP = "Family"
+# The kinds that a member edits and that the policy shares. `check` reads their objects.
 EDITED = (
     Kind("tag", "tags", "tag"),
     Kind("correspondent", "correspondents", "correspondent"),
     Kind("documenttype", "document_types", "document type"),
 )
-VIEWED = ("document", "note", "savedview", "customfield", "storagepath", "group")
+# The kinds that a member manages and that the policy does not share. Paperless gives a member
+# only their own objects, those with a grant and those with no owner. A note has no change
+# permission.
+OWNED = {
+    "document": ("view", "add", "change", "delete"),
+    "note": ("view", "add", "delete"),
+    "savedview": ("view", "add", "change", "delete"),
+}
+VIEWED = ("customfield", "storagepath", "group")
 PERMISSIONS = frozenset(
     [f"{action}_{kind.codename}" for kind in EDITED for action in ("view", "add", "change")]
+    + [f"{action}_{codename}" for codename, actions in OWNED.items() for action in actions]
     + [f"view_{codename}" for codename in VIEWED]
     # A member needs these three to save their own settings in the web interface.
     + [f"{action}_uisettings" for action in ("view", "add", "change")]
