@@ -1,6 +1,7 @@
 """Print the workflows of a throwaway Paperless stack."""
 
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -38,6 +39,7 @@ class Printer:
         """Return the output of a run that succeeds and knows each field."""
         result = self.run()
         assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stderr == ""
         # A Paperless upgrade that adds a field fails here.
         assert "unknown field" not in result.stdout, result.stdout
         return result.stdout
@@ -104,6 +106,20 @@ def test_it_prints_each_workflow_of_the_stack_and_changes_nothing(
     assert f"assign_view_groups: {group} 'paperless-gpt'\n" in output
     assert f"filter_has_tags: {tag} 'Retitle'\n" in output
     assert stack.api.workflows() == workflows
+
+
+def test_the_script_runs_by_its_path(printer: Printer, stack: Stack) -> None:
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": os.environ["HOME"],
+        "PAPERLESS_URL": stack.project.url,
+        "PAPERLESS_TOKEN": printer.api.new_token(),
+    }
+
+    result = subprocess.run([str(SCRIPT)], env=env, capture_output=True, text=True, timeout=300)
+
+    assert result.returncode == 0, result.stderr
+    assert "'Allow paperless-gpt'\n" in result.stdout
 
 
 def test_it_names_each_kind_of_object(printer: Printer, stack: Stack) -> None:

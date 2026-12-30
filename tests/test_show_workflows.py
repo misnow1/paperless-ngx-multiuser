@@ -77,6 +77,7 @@ def show(*workflows: dict[str, Any]) -> str:
         result = run(server.url)
     assert result.returncode == 0, result.stdout + result.stderr
     assert set(server.methods) == {"GET"}
+    assert result.stderr == ""
     return result.stdout
 
 
@@ -395,3 +396,10 @@ def test_help_says_what_the_output_hides_and_leaves_out() -> None:
     text = " ".join(result.stdout.split())
     assert "It does not show a webhook URL, header, parameter or body" in text
     assert "An empty field is left out" in text
+
+
+@pytest.mark.parametrize("empty", [{}, [], "", 0, False])
+def test_an_empty_value_of_the_custom_fields_is_left_out(empty: object) -> None:
+    output = show(workflow(action={"assign_custom_fields_values": empty}))
+
+    assert "assign_custom_fields_values" not in output

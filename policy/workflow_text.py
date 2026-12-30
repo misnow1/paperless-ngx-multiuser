@@ -174,6 +174,9 @@ def query(value: Any, names: Names) -> Shown:
 
 
 def custom_values(value: Any, names: Names) -> Shown:
+    # Paperless stores any empty JSON value here, and an empty field is left out.
+    if not value:
+        return "", []
     # The keys of a JSON object are strings.
     expect(type(value) is dict and all(key.isdecimal() for key in value))
     below = [
