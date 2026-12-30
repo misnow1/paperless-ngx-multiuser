@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from stack.api import CONSUME, Api
+from stack.api import CONSUME, Api, hand_made_workflows
 from stack.compose import Project
 
 DEFAULT_OWNER = "default-owner"
@@ -37,6 +37,19 @@ class Stack:
             self.users[name] = self.api.add_user(name)
             self.api.add_owner_workflow(name, f"{CONSUME}/{name}/*", self.users[name], order)
             self._as_paperless("mkdir", "-p", f"{CONSUME}/{name}")
+        self.add_hand_made()
+
+    def add_hand_made(self) -> None:
+        """Make what the deployment has from the web interface, where it is missing."""
+        group = next((g["id"] for g in self.api.groups() if g["name"] == "paperless-gpt"), None)
+        group = group or self.api.add_group("paperless-gpt", [])
+        tags = self.api.objects("tags")
+        tag = next((t["id"] for t in tags if t["name"] == "Retitle"), None)
+        tag = tag or self.api.add_object("tags", "Retitle")
+        have = {workflow["name"] for workflow in self.api.workflows()}
+        for workflow in hand_made_workflows(group, tag):
+            if workflow["name"] not in have:
+                self.api.add_workflow(workflow)
 
     def _as_paperless(self, *command: str, data: bytes | None = None) -> None:
         self.project.compose("exec", "-T", "--user", "paperless", "webserver", *command, data=data)

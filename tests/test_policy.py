@@ -99,7 +99,9 @@ def test_a_malformed_token_is_refused_and_not_shown(tmp_path: Path, token: str) 
     [
         b"members = [",
         b"",
-        b'members = ["alice"]\nsuperusers = []\n',
+        b'members = ["alice"]\nother = []\n',
+        b'members = ["alice"]\nsuperusers = "admin"\n',
+        b'members = ["alice"]\npaperless_gpt_members = [1]\n',
         b'members = "alice"\n',
         b"members = [1]\n",
         b'members = ["Ren\xe9"]\n',
@@ -128,6 +130,10 @@ QUERY = "?full_perms=true&page_size=100000&page=1"
 OBJECT_LISTS = tuple(
     f"/api/{name}/{QUERY}" for name in ("tags", "correspondents", "document_types")
 )
+
+UNOWNED = "/api/documents/?owner__isnull=true&fields=id,title,owner&page_size=100000&page=1"
+TRASH = "/api/trash/?page_size=100000&page=1"
+WORKFLOW_LIST = "/api/workflows/?page_size=100000&page=1"
 
 
 @dataclass
@@ -184,7 +190,8 @@ def ui_settings_reply(superuser: bool = True) -> Reply:
 def serve_lists(server: Server) -> None:
     """Make the server answer as a Paperless with a superuser token and empty lists."""
     server.replies[UI_SETTINGS] = ui_settings_reply()
-    for path in ("/api/groups/?page=1", "/api/users/?page=1", *OBJECT_LISTS):
+    access = (UNOWNED, TRASH, WORKFLOW_LIST)
+    for path in ("/api/groups/?page=1", "/api/users/?page=1", *access, *OBJECT_LISTS):
         server.replies[path] = page()
 
 
@@ -353,3 +360,104 @@ def test_a_bad_reply_stops_the_tool(tmp_path: Path, reply: Reply, message: str) 
         result = run(write_local(tmp_path), server.url)
 
     assert_cannot_run(result, message)
+
+
+def in_group(identity: int, name: str, group: int, superuser: bool = False) -> dict[str, object]:
+    return user(identity, name, superuser) | {"groups": [group]}
+
+
+GPT = {"id": 8, "name": "paperless-gpt", "permissions": []}
+
+
+def test_check_reports_each_user_and_group_that_the_policy_does_not_expect(
+    tmp_path: Path,
+) -> None:
+    local = write_local(
+        tmp_path,
+        b'members = ["alice"]\nsuperusers = ["admin", "alice"]\n'
+        b'paperless_gpt_members = ["robot", "alice"]\n',
+    )
+    with serve() as server:
+        serve_lists(server)
+        server.replies["/api/groups/?page=1"] = page(
+            FAMILY, GPT, {"id": 9, "name": "old\nstaff", "permissions": []}
+        )
+        server.replies["/api/users/?page=1"] = page(
+            user(1, "admin", superuser=True),
+            user(2, "root", superuser=True),
+            in_group(3, "alice", 8, superuser=True),
+            in_group(4, "robot", 8),
+            in_group(5, "guest", 8),
+        )
+
+        result = run(local, server.url)
+
+    lines = result.stdout.splitlines()
+    assert result.returncode == 1, result.stderr
+    assert [x for x in lines if "superuser that" in x] == [
+        "user root is a superuser that the policy does not expect",
+        "user alice is a superuser that the policy does not expect",
+    ]
+    assert [x for x in lines if "in paperless-gpt" in x] == [
+        "user alice is in paperless-gpt, and the policy does not expect it",
+        "user guest is in paperless-gpt, and the policy does not expect it",
+    ]
+    assert [x for x in lines if "not in the policy" in x] == [
+        "group 'old\\nstaff' is not in the policy"
+    ]
+
+
+def document(identity: int, title: str, **fields: object) -> dict[str, object]:
+    base: dict[str, object] = {"id": identity, "title": title, "owner": None}
+    return base | {"root_document": None} | fields
+
+
+def test_check_reports_each_document_with_no_owner(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies[UNOWNED] = page(document(4, "scan"), document(5, "owned", owner=1))
+        server.replies[TRASH] = page(
+            document(6, "a\nb"),
+            document(7, "kept", owner=1),
+            document(8, "old version", root_document=4),
+        )
+
+        result = run(write_local(tmp_path, b'members = []\nsuperusers = ["admin"]\n'), server.url)
+
+    assert result.returncode == 1, result.stderr
+    assert [x for x in result.stdout.splitlines() if x.startswith("document ")] == [
+        "document 4 'scan' has no owner",
+        "document 6 'a\\nb' in the trash has no owner",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "bad"),
+    [
+        (UNOWNED, without(document(4, "x"), "owner")),
+        (TRASH, without(document(4, "x"), "owner")),
+        (TRASH, without(document(4, "x"), "root_document")),
+        (TRASH, without(document(4, "x"), "title")),
+    ],
+)
+def test_a_bad_document_stops_the_tool(tmp_path: Path, path: str, bad: dict[str, object]) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies[path] = page(bad)
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "unexpected reply")
+
+
+def test_a_failed_trash_read_keeps_the_other_differences(tmp_path: Path) -> None:
+    with serve() as server:
+        serve_objects(server)
+        server.replies["/api/users/?page=1"] = page(user(2, "intruder", superuser=True))
+        server.replies[TRASH] = (504, {}, b"gateway timeout")
+
+        result = run(write_local(tmp_path), server.url)
+
+    assert_cannot_run(result, "HTTP 504")
+    assert "user intruder is a superuser" in result.stdout
+    assert "no differences" not in result.stdout

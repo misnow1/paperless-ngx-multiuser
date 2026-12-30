@@ -84,8 +84,16 @@ class Family:
     def as_member(self, name: str) -> Api:
         return Api(self.url, self.password, name)
 
-    def list_members(self, *names: str) -> None:
-        self.local.write_text(f"members = [{', '.join(repr(name) for name in names)}]\n")
+    def list_members(
+        self, *names: str, superusers: tuple[str, ...] = (), robots: tuple[str, ...] = ()
+    ) -> None:
+        """Write the local file. The admin of the stack is always an expected superuser."""
+        lists = {
+            "members": names,
+            "superusers": ("admin", *superusers),
+            "paperless_gpt_members": robots,
+        }
+        self.local.write_text("".join(f"{key} = {list(value)!r}\n" for key, value in lists.items()))
 
     def run(self, command: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -107,7 +115,20 @@ class Family:
         assert group is not None
         return sorted(u["username"] for u in self.api.users() if group["id"] in u["groups"])
 
+    def delete_documents(self) -> None:
+        """Delete each document of a user of this test, before the user.
+
+        A document of a deleted user has no owner, and `check` reports it, also in the trash.
+        """
+        for path in self.made:
+            if path.startswith("/api/users/"):
+                for document in self.api.documents_of(int(path.split("/")[-2])):
+                    self.api.delete(f"/api/documents/{document}/")
+        if trash := self.api.trash():
+            self.api.empty_trash(trash)
+
     def clean_up(self) -> None:
+        self.delete_documents()
         group = self.group()
         if group:
             self.api.delete(f"/api/groups/{group['id']}/")
@@ -125,6 +146,12 @@ def family(stack: Stack, tmp_path: Path) -> Iterator[Family]:
     instance = Family(stack, tmp_path)
     yield instance
     instance.clean_up()
+
+
+def only_extra_groups(output: str) -> bool:
+    """Say whether the only differences are the extra groups that a test made."""
+    lines = [x for x in output.splitlines() if not x.startswith("done: ")]
+    return all(x.startswith("group 'other-") and x.endswith("not in the policy") for x in lines)
 
 
 def test_apply_creates_the_group_and_check_is_then_clean(family: Family) -> None:
@@ -159,7 +186,8 @@ def test_a_member_keeps_other_groups_and_permissions(family: Family) -> None:
 
     result = family.run("apply")
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert only_extra_groups(result.stdout)
     group = family.group()
     assert group is not None
     assert sorted(family.user(name)["groups"]) == sorted([other, group["id"]])
@@ -333,7 +361,8 @@ def test_apply_keeps_owners_and_grants(family: Family) -> None:
 
     result = family.run("apply")
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert only_extra_groups(result.stdout)
     for kind, identity, owner in made:
         found = family.api.get_object(kind, identity)
         assert found["owner"] == owner

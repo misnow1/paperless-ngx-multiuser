@@ -97,7 +97,6 @@ def test_a_member_uploads_edits_tags_and_deletes_their_document(household: House
 
 def test_a_member_cannot_touch_a_private_document_of_another(household: Household) -> None:
     identity = household.upload(household.first)["id"]
-    household.keep("documents", identity)
     before = household.document(identity)
     other = household.second
 
@@ -109,7 +108,6 @@ def test_a_member_cannot_touch_a_private_document_of_another(household: Househol
 
 def test_a_member_cannot_change_a_document_shared_for_view(household: Household) -> None:
     identity = household.upload(household.first)["id"]
-    household.keep("documents", identity)
     group = household.family.group()
     assert group is not None
     household.first.change(
@@ -128,7 +126,6 @@ def test_a_member_cannot_change_a_document_shared_for_view(household: Household)
 def test_a_member_adds_and_deletes_a_note(household: Household) -> None:
     member = household.first
     identity = household.upload(member)["id"]
-    household.keep("documents", identity)
 
     notes = member.add_note(identity, "paid")
 
