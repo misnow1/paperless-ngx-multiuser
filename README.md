@@ -123,7 +123,7 @@ A new scan that you did not import is the better test.
 
 ## Access policy
 
-[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and applies what it can. The script and [policy/workflows.py](policy/workflows.py) state the policy. The script imports that file, so keep the two in one folder.
+[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and applies what it can. The script and [policy/workflows.py](policy/workflows.py) state the policy. The script imports that file and [policy/paperless_api.py](policy/paperless_api.py), so keep the three in one folder.
 
 ### The `Family` group
 
