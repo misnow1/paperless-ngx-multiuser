@@ -236,7 +236,7 @@ Publish each parent of a nested tag too. Paperless puts the parents of a tag on 
 
 ### Change many owners
 
-[policy/transfer_owner.py](policy/transfer_owner.py) changes the owner of many objects from a CSV file. Run it from a clone, because it imports other files of `policy/`. Do steps 1, 4 and 5 of [Set up](#set-up).
+[policy/transfer_owner.py](policy/transfer_owner.py) changes the owner of many objects from a CSV file. The script imports [policy/worksheet.py](policy/worksheet.py) and the files of the [policy tool](#access-policy), so keep them in one folder. Do steps 1, 4 and 5 of [Set up](#set-up).
 
 ```sh
 policy/transfer_owner.py worksheet /path/outside/the/repo/objects.csv
@@ -245,20 +245,23 @@ policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-
 ```
 
 1. Run `worksheet`. It only reads. It writes one row for each tag, correspondent and document type, and only you can read the file.
-2. Write `yes` or `no` in the `publish` column of each row. The other columns are there for your decision. Change only `publish`.
-3. Run `apply` with `--dry-run`, and then without it. It makes the superuser the owner of each `yes` row, and keeps each grant.
+2. Write `yes` or `no` in the `publish` column of each row. The other columns are there for your decision. Change only `publish`. In a spreadsheet, import each column as text.
+3. Run the owner script with `apply --dry-run`, read each warning, and then run `apply` without `--dry-run`. It makes the superuser the owner of each `yes` row, and keeps each grant.
 4. Run the policy tool with `apply`, as in [Publish an object](#publish-an-object). Then delete the CSV file, because it holds names and matching rules.
 
-The worksheet proposes `yes` for an object of a superuser or with no owner, and `no` for an inbox tag. It leaves the other rows blank. A row that you remove from the file stays as it is.
+The worksheet proposes `yes` for an object of a superuser or with no owner, and `no` for an inbox tag. It leaves the other rows blank. A row that you remove from the file keeps its owner.
 
-`apply` changes nothing, and lists each problem, in these cases:
+The policy tool shares each object of each superuser, not only of the new one. An object that you keep private must thus belong to a user who is not a superuser when you run the policy tool. `transfer_owner.py apply` prints a warning for each object that a superuser keeps without a `yes`. Take away the superuser rights of that user, or give the object another owner, before you run the policy tool.
 
+`transfer_owner.py apply` changes nothing, and lists each problem, in these cases:
+
+- An inbox tag has no owner. Give it one in Paperless first.
 - A decision is blank, or a name, matching rule, parent, inbox setting or owner changed in Paperless since the worksheet.
 - A `yes` row is an inbox tag, or a tag below a tag that stays private.
 - A `no` row has no owner, or the new owner already owns it.
-- The new owner would own two objects of one kind with the same name, also in another case.
+- The new owner would own two objects of one kind with the same name, also in another case or with other accents.
 
-After a failed run, run `apply` again with the same file. The exit status is 0 when it ran, 1 when it refused the file and 2 when it cannot run.
+After a failed run, run `transfer_owner.py apply` again with the same file. The exit status is 0 when it ran, 1 when it refused the file and 2 when it cannot run.
 
 ### Private inbox tags
 

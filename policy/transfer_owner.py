@@ -26,7 +26,16 @@ from paperless_api import (
     require_superuser,
 )
 from paperless_policy import EDITED, Kind, describe, read_objects
-from worksheet import COLUMNS, Found, Key, changes, check_rows, default_publish, make_row
+from worksheet import (
+    COLUMNS,
+    Found,
+    Key,
+    changes,
+    check_rows,
+    default_publish,
+    make_row,
+    warnings,
+)
 
 HELP = """Change the owner of tags, correspondents and document types, from a worksheet.
 
@@ -73,7 +82,8 @@ def write_worksheet(client: Client, path: Path) -> int:
         raise ToolError(f"the file {path} already exists") from None
     except OSError as error:
         raise ToolError(f"cannot write {path}: {error.strerror}") from None
-    with os.fdopen(handle, "w", newline="", encoding="utf-8") as file:
+    # The byte order mark tells a spreadsheet that the file is UTF-8.
+    with os.fdopen(handle, "w", newline="", encoding="utf-8-sig") as file:
         writer = csv.DictWriter(file, COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
@@ -86,17 +96,18 @@ def read_rows(path: Path) -> list[dict[str, str]]:
     try:
         with path.open(newline="", encoding="utf-8-sig") as file:
             reader = csv.DictReader(file)
-            rows = list(reader)
             columns = reader.fieldnames
+            # The reader skips empty lines, so keep the line of each row for a message.
+            numbered = [(reader.line_num, row) for row in reader]
     except (OSError, UnicodeDecodeError, csv.Error) as error:
         raise ToolError(f"cannot read {path}: {type(error).__name__}") from None
     if list(columns or []) != list(COLUMNS):
         raise ToolError(f"the file {path} must have the columns {', '.join(COLUMNS)}")
     # A row with another number of cells has None as a key or as a value.
-    for number, row in enumerate(rows, start=2):
+    for number, row in numbered:
         if None in row or None in row.values():
-            raise ToolError(f"row {number} of {path} does not have {len(COLUMNS)} columns")
-    return rows
+            raise ToolError(f"line {number} of {path} does not have {len(COLUMNS)} columns")
+    return [row for _, row in numbered]
 
 
 def read_found(client: Client, users: list[dict[str, Any]]) -> dict[Key, Found]:
@@ -124,7 +135,10 @@ def transfer(client: Client, path: Path, owner: str, dry_run: bool) -> int:
         return 1
     missing = len(found.keys() - {(row["kind"], row["id"]) for row in rows})
     if missing:
-        print(f"{missing} object(s) of Paperless are not in the worksheet, and stay as they are")
+        print(f"{missing} object(s) of Paperless are not in the worksheet, and keep their owner")
+    superusers = {user["id"]: user["username"] for user in users if user["is_superuser"]}
+    for warning in warnings(rows, found, superusers):
+        print(warning)
     keys = changes(rows, found, target)
     for kind in EDITED:
         ids = [int(identity) for api, identity in keys if api == kind.api]

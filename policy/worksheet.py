@@ -3,8 +3,11 @@
 The functions take plain values and do no I/O.
 """
 
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
+
+from paperless_policy import ancestors
 
 # The columns that must still match Paperless when the worksheet is applied.
 COMPARED = ("name", "match", "matching_algorithm", "parent", "inbox")
@@ -76,23 +79,27 @@ class Found:
     item: dict[str, Any]
 
 
+def decision(row: dict[str, str]) -> str:
+    """Return what a person wrote in `publish`."""
+    return row["publish"].strip().lower()
+
+
 def check_rows(
     rows: list[dict[str, str]], found: dict[Key, Found], target: int, target_name: str
 ) -> list[str]:
     """Return each reason not to apply the worksheet. `target` is the ID of the new owner."""
     problems = []
-    seen: set[Key] = set()
     decided: dict[Key, str] = {}
-    for number, row in enumerate(rows, start=2):
+    for row in rows:
         key = (row["kind"], row["id"])
         if key not in found:
-            problems.append(f"row {number}: Paperless has no {row['kind']} with ID {row['id']!r}")
-        elif key in seen:
-            problems.append(f"row {number}: {found[key].label} is in the worksheet twice")
+            problems.append(f"Paperless has no {row['kind']} with ID {row['id']!r}")
+        elif key in decided:
+            problems.append(f"{found[key].label} is in the worksheet twice")
         else:
-            decided[key] = row["publish"].strip().lower()
-            problems += check_row(row, found[key], decided[key], target, target_name)
-        seen.add(key)
+            decided[key] = decision(row)
+            problems += check_row(row, found[key], target)
+            problems += check_decision(found[key], decided[key], target, target_name)
     published = publishable(found, decided, target)
     return [
         *problems,
@@ -101,30 +108,37 @@ def check_rows(
     ]
 
 
-def check_row(
-    row: dict[str, str], found: Found, publish: str, target: int, target_name: str
-) -> list[str]:
-    """Return each problem of one row."""
-    label, owner = found.label, found.item["owner"]
+def check_row(row: dict[str, str], found: Found, target: int) -> list[str]:
+    """Return each way that Paperless changed since the worksheet."""
     problems = [
-        f"{label}: {column} is not the same as in Paperless"
+        f"{found.label}: {column} is not the same as in Paperless"
         for column in COMPARED
         if row[column] != found.row[column]
     ]
     # After a run that changed it, the owner is the target and not the one in the row.
-    if owner != target and row["owner"] != found.row["owner"]:
-        problems.append(f"{label}: the owner is not the same as in Paperless")
-    if publish not in ("yes", "no"):
-        problems.append(f"{label}: publish must be yes or no")
-    inbox = bool(found.item.get("is_inbox_tag"))
-    if publish == "yes" and inbox:
-        problems.append(f"{label} is an inbox tag, which must stay private")
-    if publish == "no" and owner is None:
-        problems.append(f"{label} has no owner, so it cannot stay without a decision to publish")
-    # The policy tool shares each object of a superuser, except an inbox tag.
-    if publish == "no" and owner == target and not inbox:
-        problems.append(f"{target_name} already owns {label}, so it cannot stay private")
+    if found.item["owner"] != target and row["owner"] != found.row["owner"]:
+        problems.append(f"{found.label}: the owner is not the same as in Paperless")
     return problems
+
+
+def check_decision(found: Found, publish: str, target: int, target_name: str) -> list[str]:
+    """Return why the decision of one row cannot be done."""
+    label, owner = found.label, found.item["owner"]
+    inbox = bool(found.item.get("is_inbox_tag"))
+    if inbox and owner is None:
+        # Neither decision works: it must stay private, and no user keeps it.
+        fix = "Give it an owner in Paperless, then write a new worksheet"
+        return [f"{label} is an inbox tag with no owner. {fix}"]
+    if publish not in ("yes", "no"):
+        return [f"{label}: publish must be yes or no"]
+    if publish == "yes":
+        return [f"{label} is an inbox tag, which must stay private"] if inbox else []
+    if owner is None:
+        return [f"{label} has no owner, so it cannot stay without a decision to publish"]
+    # The policy tool shares each object of a superuser, except an inbox tag.
+    if owner == target and not inbox:
+        return [f"{target_name} already owns {label}, so it cannot stay private"]
+    return []
 
 
 def publishable(found: dict[Key, Found], decided: dict[Key, str], target: int) -> set[Key]:
@@ -143,23 +157,28 @@ def check_parents(
 
     Paperless puts each parent of a tag on a document, also one that the user cannot view.
     """
+    tags = {item.item["id"]: item.item for key, item in found.items() if key[0] == "tags"}
     problems = []
     for key, item in found.items():
-        if decided.get(key) != "yes":
+        if key[0] != "tags" or decided.get(key) != "yes":
             continue
-        parent = (key[0], str(item.item.get("parent")))
-        seen = {key}
-        while parent in found and parent not in seen:
-            above = found[parent]
-            if parent not in published or above.item.get("is_inbox_tag"):
-                problems.append(f"{item.label} is below {above.label}, which is not published")
-            seen.add(parent)
-            parent = (key[0], str(above.item.get("parent")))
+        for parent in ancestors(item.item, tags):
+            above = (key[0], str(parent["id"]))
+            if above not in published or parent.get("is_inbox_tag"):
+                problems.append(
+                    f"{item.label} is below {found[above].label}, which is not published"
+                )
     return problems
 
 
+def fold(name: str) -> str:
+    """Return a name as MariaDB compares it: no case, no accent and no last space."""
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(x for x in letters if not unicodedata.combining(x)).casefold().rstrip(" ")
+
+
 def check_names(found: dict[Key, Found], published: set[Key], target_name: str) -> list[str]:
-    """Return each name that two published objects of one kind have, also in another case.
+    """Return each name that two published objects of one kind have.
 
     Paperless lets one user own only one object of a kind with a name.
     """
@@ -167,7 +186,7 @@ def check_names(found: dict[Key, Found], published: set[Key], target_name: str) 
     problems = []
     for key in sorted(published):
         name = found[key].item["name"]
-        folded = (key[0], name.casefold())
+        folded = (key[0], fold(name))
         if folded in names:
             kind = key[0].replace("_", " ")
             problems.append(f"{target_name} would own two {kind} with the name {name!r}")
@@ -175,7 +194,23 @@ def check_names(found: dict[Key, Found], published: set[Key], target_name: str) 
     return problems
 
 
+def warnings(
+    rows: list[dict[str, str]], found: dict[Key, Found], superusers: dict[int, str]
+) -> list[str]:
+    """Name each object that the run leaves with a superuser and that no row publishes.
+
+    The policy tool shares it, also an object of another superuser than the new owner.
+    """
+    yes = {(row["kind"], row["id"]) for row in rows if decision(row) == "yes"}
+    return [
+        f"warning: the superuser {superusers[item.item['owner']]} keeps {item.label}, "
+        "and the policy tool shares it"
+        for key, item in found.items()
+        if key not in yes and item.item["owner"] in superusers and not item.item.get("is_inbox_tag")
+    ]
+
+
 def changes(rows: list[dict[str, str]], found: dict[Key, Found], target: int) -> list[Key]:
     """Return each object whose owner a checked worksheet changes."""
-    keys = [(row["kind"], row["id"]) for row in rows if row["publish"].strip().lower() == "yes"]
+    keys = [(row["kind"], row["id"]) for row in rows if decision(row) == "yes"]
     return [key for key in keys if found[key].item["owner"] != target]

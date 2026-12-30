@@ -24,7 +24,7 @@ def run(family: Family, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 def keep_only(sheet: Path, made: set[tuple[str, str]]) -> None:
     """Keep the rows of this test, and publish them. The stack has objects of other tests."""
-    with sheet.open(newline="") as file:
+    with sheet.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
         columns = list(reader.fieldnames or [])
         rows = [row for row in reader if (row["kind"], row["id"]) in made]

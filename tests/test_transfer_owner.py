@@ -51,7 +51,7 @@ def serve_tags(server: Server, *tags: dict[str, object]) -> None:
 
 
 def read_rows(path: Path) -> list[dict[str, str]]:
-    with path.open(newline="", encoding="utf-8") as file:
+    with path.open(newline="", encoding="utf-8-sig") as file:
         return list(csv.DictReader(file))
 
 
@@ -140,6 +140,17 @@ Tags = list[dict[str, object]]
             {"2": "yes"},
             "admin would own two tags with the name 'bank'",
         ),
+        # MariaDB also ignores accents and a last space in the constraint on names.
+        (
+            [item(1, "Cafe", 1), item(2, "Café ", 2)],
+            {"2": "yes"},
+            "admin would own two tags with the name 'Café '",
+        ),
+        (
+            [item(1, "todo", None, is_inbox_tag=True)],
+            {"1": "no"},
+            "tag 1 'todo' is an inbox tag with no owner. Give it an owner in Paperless",
+        ),
     ],
 )
 def test_apply_refuses_the_whole_worksheet(
@@ -160,7 +171,13 @@ def test_apply_refuses_the_whole_worksheet(
 
 @pytest.mark.parametrize(
     ("change", "value"),
-    [("name", "other"), ("match", "new rule"), ("matching_algorithm", "1"), ("parent", "9")],
+    [
+        ("name", "other"),
+        ("match", "new rule"),
+        ("matching_algorithm", "1"),
+        ("parent", "9"),
+        ("inbox", "yes"),
+    ],
 )
 def test_apply_refuses_a_row_that_no_longer_matches(
     tmp_path: Path, change: str, value: str
@@ -205,11 +222,21 @@ def test_apply_refuses_an_owner_who_is_not_a_superuser(tmp_path: Path, owner: st
     assert f"{owner} is not a superuser" in result.stderr
 
 
+HEADER = ",".join(COLUMNS)
+
+
 @pytest.mark.parametrize(
-    "content",
-    ["", "kind,id\n", ",".join(COLUMNS) + "\ntag,1\n", ",".join(COLUMNS) + "\nnote,x" + "," * 8],
+    ("content", "status", "message"),
+    [
+        ("", 2, "must have the columns"),
+        ("kind,id\n", 2, "must have the columns"),
+        (f"{HEADER}\n\ntags,1\n", 2, "line 3 of"),
+        (f"{HEADER}\nnote,x{',' * 8}\n", 1, "Paperless has no note with ID 'x'"),
+    ],
 )
-def test_apply_refuses_a_file_that_is_not_a_worksheet(tmp_path: Path, content: str) -> None:
+def test_apply_refuses_a_file_that_is_not_a_worksheet(
+    tmp_path: Path, content: str, status: int, message: str
+) -> None:
     sheet = tmp_path / "sheet.csv"
     sheet.write_text(content)
     with serve() as server:
@@ -217,9 +244,9 @@ def test_apply_refuses_a_file_that_is_not_a_worksheet(tmp_path: Path, content: s
 
         result = apply(server, sheet)
 
-    assert result.returncode in (1, 2), result.stdout
+    assert result.returncode == status, result.stdout + result.stderr
+    assert message in result.stdout + result.stderr
     assert "Traceback" not in result.stderr
-    assert "row" in result.stdout or "column" in result.stderr
     assert set(server.methods) == {"GET"}
 
 
@@ -293,3 +320,87 @@ def test_a_refused_call_stops_the_run(tmp_path: Path) -> None:
 
     assert result.returncode == 2, result.stdout
     assert "HTTP 400" in result.stderr
+
+
+def test_the_worksheet_names_each_grant(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    grants = {"view": {"users": [2], "groups": [7]}, "change": {"users": [], "groups": [7]}}
+    with serve() as server:
+        serve_tags(server, item(1, "a", 1, permissions=grants))
+        server.replies["/api/groups/?page=1"] = page({"id": 7, "name": "Family"})
+
+        make_sheet(server, sheet, {})
+
+    text = "view: user alice; view: group Family; change: group Family"
+    assert read_rows(sheet)[0]["grants"] == text
+
+
+def test_apply_reads_a_file_that_a_spreadsheet_saved_with_a_mark(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "Bücher", 2))
+        server.replies[BULK] = OK
+        assert run(server.url, "worksheet", str(sheet)).returncode == 0
+        # The worksheet starts with a mark, so a spreadsheet reads it as UTF-8.
+        assert sheet.read_bytes().startswith(b"\xef\xbb\xbf")
+        # A spreadsheet keeps the mark when it saves the file.
+        header, row = sheet.read_text(encoding="utf-8").splitlines()
+        sheet.write_text(f"{header}\n{row.rsplit(',', 1)[0]},yes\n", encoding="utf-8")
+
+        result = apply(server, sheet)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert server.bodies == [owner_body("tags", 1)]
+
+
+def test_apply_refuses_the_same_object_twice(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "a", 2))
+        make_sheet(server, sheet, {"1": "yes"})
+        sheet.write_text(sheet.read_text() + sheet.read_text().splitlines()[1] + "\n")
+
+        result = apply(server, sheet)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "tag 1 'a' is in the worksheet twice" in result.stdout
+
+
+def test_apply_warns_about_each_private_object_that_stays_with_a_superuser(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "therapy", 3), item(2, "gone", 3), item(5, "good", 2))
+        server.replies["/api/users/?page=1"] = page(ADMIN, ALICE, user(3, "root", superuser=True))
+        server.replies[BULK] = OK
+        make_sheet(server, sheet, {"1": "no", "5": "yes"})
+        rows = sheet.read_text(encoding="utf-8").splitlines()
+        sheet.write_text("\n".join(x for x in rows if "gone" not in x) + "\n", encoding="utf-8")
+
+        result = apply(server, sheet)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert server.bodies == [owner_body("tags", 5)]
+    assert [x for x in result.stdout.splitlines() if x.startswith("warning: ")] == [
+        "warning: the superuser root keeps tag 1 'therapy', and the policy tool shares it",
+        "warning: the superuser root keeps tag 2 'gone', and the policy tool shares it",
+    ]
+    assert "1 object(s) of Paperless are not in the worksheet" in result.stdout
+
+
+def test_a_run_again_after_a_refused_second_call_finishes(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "a", 2))
+        server.replies[OBJECT_LISTS[1]] = page(item(4, "d", 2))
+        server.replies[BULK] = OK
+        server.queued[BULK] = [OK, (400, {}, b"refused")]
+        make_sheet(server, sheet, {"1": "yes", "4": "yes"})
+
+        failed = apply(server, sheet)
+        server.replies[OBJECT_LISTS[0]] = page(item(1, "a", 1))
+        again = apply(server, sheet)
+
+    assert failed.returncode == 2, failed.stdout
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert server.bodies[-1] == owner_body("correspondents", 4)
+    assert len(server.bodies) == 3
