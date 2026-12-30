@@ -145,17 +145,22 @@ Paperless limits each action on a document or saved view to these:
 
 A grant for change does not allow delete. To add or delete a note, a member must be able to change the document. A member can change their own tags, correspondents and document types, and those with no owner.
 
-These rights stay with the superuser: delete tags, correspondents and document types, change custom fields and storage paths, and view the task list.
-
-### Documents with no owner
-
-Each member can view, change and delete a document with no owner. When a member empties the trash, Paperless deletes such documents for good. A member can also take such a document and make it private. A deleted user leaves their documents with no owner. A saved view with no owner also lets each member change and delete it.
+These permissions stay with the superuser: delete tags, correspondents and document types, change custom fields and storage paths, and view the task list.
 
 The policy also shares objects. `apply` gives `Family` view, and no change, on each tag, correspondent and document type that a superuser owns. It does not share an inbox tag. It keeps each owner and each grant. Documents stay private.
 
 Each member then sees the name and the matching rule of each shared object. A matching rule can hold private text, such as an account number.
 
 Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing while a listed member is a superuser. It cannot see a daily account that the list does not name.
+
+### Documents with no owner
+
+Each member can view, change and delete a document with no owner. When a member empties the trash, Paperless deletes such documents for good. A member can also take such a document and make it private. A deleted user leaves their documents with no owner. A saved view with no owner also lets each member change and delete it.
+
+To keep documents from losing their owner:
+
+- Before you delete a user, give their documents and saved views to another user. Restore those in the trash first.
+- Make sure that each import path, such as a mail rule, assigns an owner.
 
 ### Set up
 
@@ -272,7 +277,7 @@ There are two test suites. The script tests run `pre-consume.sh` in a throwaway 
 
 The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Then it acts as a member, to check which documents and saved views a member can change. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

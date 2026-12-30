@@ -46,7 +46,8 @@ EDITED = (
     Kind("documenttype", "document_types", "document type"),
 )
 # The kinds that a member manages and that the policy does not share. Paperless gives a member
-# only their own objects, those with a grant and those with no owner. A note has no change right.
+# only their own objects, those with a grant and those with no owner. A note has no change
+# permission.
 OWNED = {
     "document": ("view", "add", "change", "delete"),
     "note": ("view", "add", "delete"),

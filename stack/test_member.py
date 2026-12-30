@@ -1,7 +1,8 @@
 """Use a throwaway Paperless as a member of `Family`, after the tool applied the policy."""
 
+import itertools
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,9 @@ from stack.api import Api
 from stack.conftest import Stack
 from stack.test_policy import Family
 from tests.test_pre_consume import INKED, make_pdf
+
+# Paperless refuses a duplicate, so each PDF gets a width that no other stack test uses.
+WIDTHS = itertools.count(600, 10)
 
 
 @dataclass
@@ -26,11 +30,11 @@ class Household:
     second: Api
     first_id: int
 
-    def upload(self, member: Api, width: int) -> dict[str, Any]:
-        """Upload a PDF as a member, and wait for the import. Each PDF needs its own width."""
+    def upload(self, member: Api) -> dict[str, Any]:
+        """Upload a PDF as a member, and wait for the import."""
         title = f"member-{secrets.token_hex(4)}"
         scan = self.folder / f"{title}.pdf"
-        make_pdf([(width, INKED)]).save(scan)
+        make_pdf([(next(WIDTHS), INKED)]).save(scan)
         member.upload(scan.name, title, scan.read_bytes())
         return self.stack.wait_for_document(title)
 
@@ -44,7 +48,7 @@ class Household:
 
 
 @pytest.fixture
-def household(stack: Stack, tmp_path: Path) -> Any:
+def household(stack: Stack, tmp_path: Path) -> Iterator[Household]:
     family = Family(stack, tmp_path)
     try:
         first, second = family.add_user(), family.add_user()
@@ -78,7 +82,7 @@ def test_a_member_uploads_edits_tags_and_deletes_their_document(household: House
     own = member.add_object("tags", f"own-{secrets.token_hex(4)}")
     household.keep("tags", own)
 
-    identity = household.upload(member, 600)["id"]
+    identity = household.upload(member)["id"]
     assert household.document(identity)["owner"] == household.first_id
 
     title = f"renamed-{secrets.token_hex(4)}"
@@ -92,7 +96,7 @@ def test_a_member_uploads_edits_tags_and_deletes_their_document(household: House
 
 
 def test_a_member_cannot_touch_a_private_document_of_another(household: Household) -> None:
-    identity = household.upload(household.first, 610)["id"]
+    identity = household.upload(household.first)["id"]
     household.keep("documents", identity)
     before = household.document(identity)
     other = household.second
@@ -104,7 +108,7 @@ def test_a_member_cannot_touch_a_private_document_of_another(household: Househol
 
 
 def test_a_member_cannot_change_a_document_shared_for_view(household: Household) -> None:
-    identity = household.upload(household.first, 620)["id"]
+    identity = household.upload(household.first)["id"]
     household.keep("documents", identity)
     group = household.family.group()
     assert group is not None
@@ -123,7 +127,7 @@ def test_a_member_cannot_change_a_document_shared_for_view(household: Household)
 
 def test_a_member_adds_and_deletes_a_note(household: Household) -> None:
     member = household.first
-    identity = household.upload(member, 630)["id"]
+    identity = household.upload(member)["id"]
     household.keep("documents", identity)
 
     notes = member.add_note(identity, "paid")
@@ -146,9 +150,23 @@ def test_a_member_adds_changes_and_deletes_a_saved_view(household: Household) ->
     assert refused(lambda: member.get_object("saved_views", identity)) == 404
 
 
+def test_a_member_cannot_touch_a_saved_view_of_another(household: Household) -> None:
+    name = f"view-{secrets.token_hex(4)}"
+    identity = household.first.add_object(
+        "saved_views", name, sort_field="created", filter_rules=[]
+    )
+    household.keep("saved_views", identity)
+    other = household.second
+
+    assert refused(lambda: other.get_object("saved_views", identity)) == 404
+    assert refused(lambda: other.change("saved_views", identity, name="taken")) == 404
+    assert refused(lambda: other.delete(f"/api/saved_views/{identity}/")) == 404
+    assert household.first.get_object("saved_views", identity)["name"] == name
+
+
 def test_a_member_can_destroy_a_document_with_no_owner(household: Household) -> None:
     # The README states this risk.
-    identity = household.upload(household.first, 640)["id"]
+    identity = household.upload(household.first)["id"]
     household.family.api.change("documents", identity, owner=None)
     other = household.second
 
