@@ -14,3 +14,5 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+# A worksheet of the owner script holds names and matching rules.
+policy/*.csv

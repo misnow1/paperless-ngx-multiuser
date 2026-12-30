@@ -227,12 +227,38 @@ Run the script by its path, or with `uv run --script`. Do not run it with `pytho
 
 To publish a tag, correspondent or document type, do these steps:
 
-1. In the web interface, make the superuser the owner of the object.
+1. In the web interface, make the superuser the owner of the object. For many objects, use [the owner worksheet](#change-many-owners).
 2. Run `apply`.
 
 Until `apply` runs, the former owner can lose access to the object. After it, the former owner can no longer change it. Paperless refuses the new owner when the superuser already owns an object of that kind with the same name.
 
 Publish each parent of a nested tag too. Paperless puts the parents of a tag on a document, also a parent that the user cannot view. Do not put a shared tag below an inbox tag or below the tag of a member. A member who changes the parent of their own tag also changes the documents of others that have it.
+
+### Change many owners
+
+[policy/transfer_owner.py](policy/transfer_owner.py) changes the owner of many objects from a CSV file. Run it from a clone, because it imports other files of `policy/`. Do steps 1, 4 and 5 of [Set up](#set-up).
+
+```sh
+policy/transfer_owner.py worksheet /path/outside/the/repo/objects.csv
+policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user --dry-run
+policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user
+```
+
+1. Run `worksheet`. It only reads. It writes one row for each tag, correspondent and document type, and only you can read the file.
+2. Write `yes` or `no` in the `publish` column of each row. The other columns are there for your decision. Change only `publish`.
+3. Run `apply` with `--dry-run`, and then without it. It makes the superuser the owner of each `yes` row, and keeps each grant.
+4. Run the policy tool with `apply`, as in [Publish an object](#publish-an-object). Then delete the CSV file, because it holds names and matching rules.
+
+The worksheet proposes `yes` for an object of a superuser or with no owner, and `no` for an inbox tag. It leaves the other rows blank. A row that you remove from the file stays as it is.
+
+`apply` changes nothing, and lists each problem, in these cases:
+
+- A decision is blank, or a name, matching rule, parent, inbox setting or owner changed in Paperless since the worksheet.
+- A `yes` row is an inbox tag, or a tag below a tag that stays private.
+- A `no` row has no owner, or the new owner already owns it.
+- The new owner would own two objects of one kind with the same name, also in another case.
+
+After a failed run, run `apply` again with the same file. The exit status is 0 when it ran, 1 when it refused the file and 2 when it cannot run.
 
 ### Private inbox tags
 
@@ -345,8 +371,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 | Command | Function |
 |---|---|
 | `make check` | Runs all static checks, which include shellcheck |
-| `make python-test` | Runs the tests of the scripts, the policy tool and the workflow printer inside the Paperless image |
-| `make stack-test` | Tests an import, the policy tool, the workflow printer and the cleanup in a throwaway Paperless stack |
+| `make python-test` | Runs the tests of the scripts, the policy tool, the owner script and the workflow printer inside the Paperless image |
+| `make stack-test` | Tests an import, the policy tool, the owner script, the workflow printer and the cleanup in a throwaway Paperless stack |
 | `make stack-clean NAME=paperless-test-<hex>` | Removes a test stack that a killed run left behind |
 | `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
 | `make gitleaks` | Scans the git history for secrets |
