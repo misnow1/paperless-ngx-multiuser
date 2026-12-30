@@ -3,9 +3,10 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = []
 # ///
-"""Compare a running Paperless with the access policy, and add what is missing.
+"""Compare a running Paperless with the access policy, and apply what it can.
 
-The tool only adds access. It never deletes an object, removes a grant or changes an owner.
+The tool only adds access, with one exception: it replaces the triggers and actions of a
+workflow of the policy that differs. It never removes a grant or changes an owner.
 It shares, view only, the tags, correspondents and document types that a superuser owns,
 except inbox tags.
 
@@ -25,6 +26,15 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+from workflows import (
+    GPT_GROUP,
+    GPT_WORKFLOW,
+    WORKFLOWS,
+    changed_fields,
+    is_workflow,
+    resolve,
+)
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,8 @@ EXTRA_MEMBER = "the group has an extra member"
 EXIT_DIFFERENCES = 1
 EXIT_CANNOT_RUN = 2
 TIMEOUT = 60
+# The trash has the full text of each document, so its reply can be large and slow.
+TRASH_TIMEOUT = 600
 # One request for all objects of a kind. The order of pages is not stable for equal names.
 OBJECTS_QUERY = "full_perms=true&page_size=100000&"
 # The most characters of an error reply that a message shows.
@@ -86,8 +98,18 @@ class HttpError(ToolError):
         self.status = status
 
 
-def load_members(path: Path) -> list[str]:
-    """Return the user names of the local file."""
+@dataclass(frozen=True)
+class Local:
+    """The user names of the local file."""
+
+    members: list[str]
+    # The superusers that the policy expects, and the service accounts of `paperless-gpt`.
+    superusers: list[str]
+    paperless_gpt_members: list[str]
+
+
+def load_local(path: Path) -> Local:
+    """Return the lists of the local file."""
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
@@ -96,12 +118,17 @@ def load_members(path: Path) -> list[str]:
         raise ToolError(f"the local file {path} is not UTF-8") from None
     except tomllib.TOMLDecodeError as error:
         raise ToolError(f"the local file {path} is not TOML: {error}") from None
-    members = data.get("members")
-    if set(data) != {"members"} or not isinstance(members, list):
-        raise ToolError(f"the local file {path} must have only a `members` list")
-    if not all(isinstance(name, str) for name in members):
-        raise ToolError(f"each member in the local file {path} must be a user name in quotes")
-    return list(dict.fromkeys(members))
+    keys = ("members", "superusers", "paperless_gpt_members")
+    if "members" not in data or not set(data) <= set(keys):
+        raise ToolError(f"the local file {path} must have a `members` list, and only {keys}")
+    return Local(*(read_names(path, key, data.get(key, [])) for key in keys))
+
+
+def read_names(path: Path, key: str, names: object) -> list[str]:
+    # A string in place of a list would else match a part of a user name.
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ToolError(f"`{key}` in the local file {path} must be a list of user names in quotes")
+    return list(dict.fromkeys(names))
 
 
 def read_url() -> str:
@@ -147,7 +174,9 @@ class Client:
         self._token = token
         self._opener = urllib.request.build_opener(NoRedirect)
 
-    def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    def call(
+        self, method: str, path: str, body: dict[str, Any] | None = None, timeout: int = TIMEOUT
+    ) -> Any:
         """Send one request and return the decoded reply."""
         request = urllib.request.Request(
             self._url + path,
@@ -161,7 +190,7 @@ class Client:
         )
         where = f"{method} {path}"
         try:
-            with self._opener.open(request, timeout=TIMEOUT) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 content = response.read()
         except urllib.error.HTTPError as error:
             message = f"{where} failed: HTTP {error.code} {self._reply(error)}"
@@ -182,7 +211,9 @@ class Client:
             return ""
         return body.replace(self._token, "***")[:BODY_LIMIT]
 
-    def get_all(self, path: str, fields: dict[str, type], query: str = "") -> list[dict[str, Any]]:
+    def get_all(
+        self, path: str, fields: dict[str, type], query: str = "", timeout: int = TIMEOUT
+    ) -> list[dict[str, Any]]:
         """Return the objects of every page, each with `fields`.
 
         It builds each page address itself, because a proxy can make the `next` address wrong.
@@ -190,7 +221,7 @@ class Client:
         results: list[dict[str, Any]] = []
         page = 1
         while True:
-            reply = self.call("GET", f"{path}?{query}page={page}")
+            reply = self.call("GET", f"{path}?{query}page={page}", timeout=timeout)
             if not has_fields(reply, {"results": list}) or "next" not in reply:
                 raise ToolError(f"unexpected reply from GET {path}")
             if not all(has_fields(item, fields) for item in reply["results"]):
@@ -210,9 +241,36 @@ class State:
     """What Paperless has now."""
 
     group: dict[str, Any] | None
+    groups: list[dict[str, Any]]
     users: list[dict[str, Any]]
     # The objects of each edited kind, by its API name.
     objects: dict[str, list[dict[str, Any]]]
+    workflows: list[dict[str, Any]]
+
+
+def report_unowned(client: Client) -> list[Difference]:
+    """Report each document with no owner, live or in the trash. Only a person can give one.
+
+    No fix depends on them, so `run` reads them once.
+    """
+    fields = {"id": int, "title": str}
+    documents = "/api/documents/"
+    # The trash has no stable order, so small pages could skip a document.
+    size = "page_size=100000&"
+    live = client.get_all(documents, fields, f"owner__isnull=true&fields=id,title,owner&{size}")
+    trash = client.get_all("/api/trash/", fields, size, TRASH_TIMEOUT)
+    if not all("owner" in item for item in live + trash):
+        raise ToolError(f"unexpected reply from GET {documents} or the trash")
+    if not all("root_document" in item for item in trash):
+        raise ToolError("unexpected reply from GET /api/trash/")
+    # An old version in the trash has its own owner, but Paperless uses that of its root.
+    trash = [item for item in trash if item["root_document"] is None]
+    return [
+        Difference(f"document {item['id']} {item['title']!r}{where} has no owner")
+        for items, where in ((live, ""), (trash, " in the trash"))
+        for item in items
+        if item["owner"] is None
+    ]
 
 
 def require_superuser(client: Client) -> None:
@@ -239,7 +297,16 @@ def read_state(client: Client) -> State:
     fields = {"id": int, "username": str, "groups": list, "is_superuser": bool}
     users = client.get_all("/api/users/", fields)
     group = next((g for g in groups if g["name"] == GROUP), None)
-    return State(group, users, {kind.api: read_objects(client, kind) for kind in EDITED})
+    objects = {kind.api: read_objects(client, kind) for kind in EDITED}
+    return State(group, groups, users, objects, read_workflows(client))
+
+
+def read_workflows(client: Client) -> list[dict[str, Any]]:
+    path = "/api/workflows/"
+    workflows = client.get_all(path, {"id": int, "name": str}, "page_size=100000&")
+    if not all(is_workflow(item) for item in workflows):
+        raise ToolError(f"unexpected reply from GET {path}")
+    return workflows
 
 
 def read_objects(client: Client, kind: Kind) -> list[dict[str, Any]]:
@@ -304,16 +371,18 @@ class Difference:
 
     text: str
     # "group" creates the group, "permissions" adds to it and "member" adds a user to it.
-    # "share" gives the group the objects of one kind. None means that only a person can fix it.
-    fix: Literal["group", "permissions", "member", "share"] | None = None
-    # The user name for "member", and the API name of the kind for "share".
+    # "share" gives the group the objects of one kind. "workflow" creates or corrects a workflow.
+    # None means that only a person can fix it.
+    fix: Literal["group", "permissions", "member", "share", "workflow"] | None = None
+    # The user name for "member", the API name of the kind for "share" and the workflow name.
     target: str | None = None
     # Why `apply` must not do the fix now.
     blocked: str | None = None
 
 
-def compare(state: State, members: list[str]) -> list[Difference]:
+def compare(state: State, local: Local) -> list[Difference]:
     """Return each difference between the state and the policy. It changes nothing."""
+    members = local.members
     by_name = {user["username"]: user for user in state.users}
     group = state.group
     inside = [u["username"] for u in state.users if group and group["id"] in u["groups"]]
@@ -326,7 +395,98 @@ def compare(state: State, members: list[str]) -> list[Difference]:
         *(Difference(f"group {GROUP} has the extra permission {p}") for p in extra_permissions),
         *(Difference(f"group {GROUP} has the extra member {m}") for m in extra_members),
         *compare_objects(state, members, extra_members),
+        *compare_workflows(state, local),
+        *map(Difference, report_access(state, local)),
     ]
+
+
+def compare_workflows(state: State, local: Local) -> list[Difference]:
+    """Return each workflow of the policy that is missing or differs."""
+    groups = {group["id"]: group["name"] for group in state.groups}
+    tags = {tag["id"]: tag["name"] for tag in state.objects["tags"]}
+    names = {"filter_has_tags": tags, "assign_view_groups": groups, "assign_change_groups": groups}
+    live = {item["name"]: item for item in state.workflows}
+    differences = []
+    for expected in WORKFLOWS:
+        name = expected["name"]
+        found = live.get(name)
+        changed = changed_fields(expected, found, names) if found else []
+        if found and not changed:
+            continue
+        text = f"differs in: {', '.join(changed)}" if found else "is missing"
+        blocked = block_workflow(state, local, expected)
+        differences.append(Difference(f"workflow {name!r} {text}", "workflow", name, blocked))
+    return differences
+
+
+def resolve_workflow(
+    state: State, expected: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Return the request body of a workflow, or why it cannot be made."""
+    live = next((w for w in state.workflows if w["name"] == expected["name"]), None)
+    return resolve(expected, live, state.groups, state.objects["tags"], superusers(state))
+
+
+def block_workflow(state: State, local: Local, expected: dict[str, Any]) -> str | None:
+    """Return why `apply` must not create or correct this workflow now."""
+    name = expected["name"]
+    # MariaDB refuses a second name that differs only in case.
+    for other in (w["name"] for w in state.workflows):
+        if other != name and other.casefold() == name.casefold():
+            return f"Paperless has {other!r}, so rename it"
+    # The workflow gives each new document to the group, and no run can undo that.
+    if name == GPT_WORKFLOW:
+        if set(gpt_users(state)) - (set(local.paperless_gpt_members) - set(local.members)):
+            return f"{GPT_GROUP} has an unexpected user"
+        # A wrong spelling of a name would hide a member in the group.
+        if set(local.members) - {user["username"] for user in state.users}:
+            return "a listed member is not in Paperless"
+    return resolve_workflow(state, expected)[1]
+
+
+def save_workflow(client: Client, state: State, name: str | None) -> str:
+    """Create a workflow, or replace its content."""
+    expected = next(w for w in WORKFLOWS if w["name"] == name)
+    body = resolve_workflow(state, expected)[0]
+    assert body is not None
+    found = next((w for w in state.workflows if w["name"] == name), None)
+    if found is None:
+        client.call("POST", "/api/workflows/", body)
+        return f"created workflow {name!r}"
+    client.call("PATCH", f"/api/workflows/{found['id']}/", body)
+    return f"corrected workflow {name!r}"
+
+
+def report_access(state: State, local: Local) -> list[str]:
+    """Return each superuser and group that only a person can correct.
+
+    A member is never an expected superuser or service account, also when a list names them.
+    """
+    superusers_expected = set(local.superusers) - set(local.members)
+    robots = set(local.paperless_gpt_members) - set(local.members)
+    found = [
+        f"user {name} is a superuser that the policy does not expect"
+        for name in (user["username"] for user in state.users if user["is_superuser"])
+        if name not in superusers_expected
+    ]
+    found += [
+        f"user {name} is in {GPT_GROUP}, and the policy does not expect it"
+        for name in gpt_users(state)
+        if name not in robots
+    ]
+    known = (GROUP, GPT_GROUP)
+    found += [
+        f"group {group['name']!r} is not in the policy"
+        for group in state.groups
+        if group["name"] not in known
+    ]
+    return found
+
+
+def gpt_users(state: State) -> list[str]:
+    """Return the user names in `paperless-gpt`."""
+    identity = next((g["id"] for g in state.groups if g["name"] == GPT_GROUP), None)
+    return [user["username"] for user in state.users if identity in user["groups"]]
 
 
 def compare_objects(state: State, members: list[str], extra_members: list[str]) -> list[Difference]:
@@ -441,7 +601,7 @@ def compare_members(
 
 
 def apply_fix(client: Client, state: State, difference: Difference) -> str:
-    """Add what one difference lacks, and say what it did.
+    """Do the fix of one difference, and say what it did.
 
     A PATCH replaces a whole list, so it sends the current list with the new entries. The bulk
     endpoint with `merge` only adds grants, and with no `owner` it keeps each owner. One "share"
@@ -451,6 +611,8 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
         body = {"name": GROUP, "permissions": sorted(PERMISSIONS)}
         client.call("POST", "/api/groups/", body)
         return f"created group {GROUP}"
+    if difference.fix == "workflow":
+        return save_workflow(client, state, difference.target)
     assert state.group is not None
     if difference.fix == "share":
         return share(client, state, difference.target)
@@ -480,7 +642,7 @@ def share(client: Client, state: State, api: str | None) -> str:
     return f"shared {len(ids)} {kind.label}(s) with {GROUP}"
 
 
-def apply(client: Client, members: list[str]) -> list[Difference]:
+def apply(client: Client, local: Local) -> list[Difference]:
     """Do each fix that is not blocked, and return the differences that are left.
 
     It reads the state again before each fix, so the lists and the blocks are current.
@@ -488,7 +650,7 @@ def apply(client: Client, members: list[str]) -> list[Difference]:
     tried: set[tuple[str, str | None]] = set()
     while True:
         state = read_state(client)
-        differences = compare(state, members)
+        differences = compare(state, local)
         ready = [
             d for d in differences if d.fix and not d.blocked and (d.fix, d.target) not in tried
         ]
@@ -508,13 +670,14 @@ def report(differences: list[Difference]) -> int:
 
 
 def run(command: str, local: Path) -> int:
-    members = load_members(local)
+    policy_local = load_local(local)
     client = Client(read_url(), read_token())
     require_superuser(client)
     if command == "apply":
-        differences = apply(client, members)
+        differences = apply(client, policy_local)
     else:
-        differences = compare(read_state(client), members)
+        differences = compare(read_state(client), policy_local)
+    differences += report_unowned(client)
     if not differences:
         print("no differences")
     return report(differences)
@@ -527,13 +690,13 @@ def main(argv: list[str]) -> int:
         nargs="?",
         default="check",
         choices=("check", "apply"),
-        help="check (the default) changes nothing, apply adds what is missing",
+        help="check (the default) changes nothing, apply fixes what it can",
     )
     parser.add_argument(
         "--local",
         type=Path,
         default=Path(__file__).resolve().parent / "local.toml",
-        help="the file that names the members (default: local.toml beside this script)",
+        help="the file that names the users (default: local.toml beside this script)",
     )
     args = parser.parse_args(argv)
     try:

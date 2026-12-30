@@ -1,3 +1,7 @@
 # Copy this file to local.toml, which git ignores. This repository is public.
 # Write the Paperless user name of each member of the Family group.
 members = ["first-user", "second-user"]
+# The superusers that you expect. A member never belongs here.
+superusers = ["admin-user"]
+# The service accounts in the group paperless-gpt. A member never belongs here.
+paperless_gpt_members = ["gpt-user"]

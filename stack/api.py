@@ -22,6 +22,34 @@ def owner_workflow(name: str, path: str, owner: int, order: int) -> dict[str, An
     }
 
 
+def hand_made_workflows(group: int, tag: int) -> list[dict[str, Any]]:
+    """Return the two workflows that were set up by hand, as the policy must keep them.
+
+    This is apart from the tool, so a change there fails a test.
+    """
+    title = (
+        "{{ created_year }}{{ created_month }}{{ created_day }} {{ correspondent }} "
+        "{{ document_type }}"
+    )
+    grant = {"type": 1, "assign_view_groups": [group], "assign_change_groups": [group]}
+    return [
+        {
+            "name": "Allow paperless-gpt",
+            "order": 1,
+            "enabled": True,
+            "triggers": [{"type": 2, "sources": []}],
+            "actions": [grant],
+        },
+        {
+            "name": "Set Document Title on Update",
+            "order": 15,
+            "enabled": True,
+            "triggers": [{"type": 3, "sources": [], "filter_has_tags": [tag]}],
+            "actions": [{"type": 1, "assign_title": title}],
+        },
+    ]
+
+
 def basic_auth(password: str, user: str = "admin") -> str:
     """Return the header value for a user. The token endpoint allows only 5 calls a minute."""
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -73,6 +101,19 @@ class Api:
         ]
         return results
 
+    def workflows(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = json.loads(self._call("/api/workflows/?page_size=1000"))[
+            "results"
+        ]
+        return results
+
+    def add_workflow(self, workflow: dict[str, Any]) -> None:
+        self._call("/api/workflows/", workflow)
+
+    def documents_of(self, owner: int) -> list[int]:
+        content = self._call(f"/api/documents/?owner__id={owner}&fields=id&page_size=1000")
+        return [document["id"] for document in json.loads(content)["results"]]
+
     def new_token(self) -> str:
         """Return a new API token for the user of this client."""
         return str(json.loads(self._call("/api/profile/generate_auth_token/", {})))
@@ -80,6 +121,11 @@ class Api:
     def add_object(self, kind: str, name: str, **fields: Any) -> int:
         """Make a tag, correspondent, document type or saved view. `kind` is its API name."""
         return int(json.loads(self._call(f"/api/{kind}/", {"name": name} | fields))["id"])
+
+    def objects(self, kind: str) -> list[dict[str, Any]]:
+        content = self._call(f"/api/{kind}/?page_size=1000")
+        results: list[dict[str, Any]] = json.loads(content)["results"]
+        return results
 
     def get_object(self, kind: str, identity: int) -> dict[str, Any]:
         content = self._call(f"/api/{kind}/{identity}/?full_perms=true")

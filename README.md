@@ -123,9 +123,11 @@ A new scan that you did not import is the better test.
 
 ## Access policy
 
-[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and adds what is missing. The script states the policy.
+[policy/paperless_policy.py](policy/paperless_policy.py) compares a running Paperless with the access policy, and applies what it can. The script and [policy/workflows.py](policy/workflows.py) state the policy. The script imports that file, so keep the two in one folder.
 
-Now the policy has one group, `Family`:
+### The `Family` group
+
+The policy gives one group, `Family`, these permissions:
 
 | Kind | `Family` can |
 |---|---|
@@ -153,6 +155,31 @@ Each member then sees the name and the matching rule of each shared object. A ma
 
 Use a separate superuser account that nobody uses for daily work. Do not run `apply` while a daily account is a superuser. `apply` would then share what that account owns, and the tool cannot undo this. `apply` therefore shares nothing while a listed member is a superuser. It cannot see a daily account that the list does not name.
 
+### Workflows
+
+The policy has two workflows that were first set up by hand:
+
+| Workflow | Function |
+|---|---|
+| `Allow paperless-gpt` | Gives the group `paperless-gpt` view and change on each new document |
+| `Set Document Title on Update` | Writes a new title when a document with the tag `Retitle` changes |
+
+`check` compares each field of the two, and names each one that differs. It does not show values, because a webhook or a password can be secret. `apply` creates a missing workflow. It replaces the triggers and actions of a changed one, and turns a disabled one on. This removes each change that someone made to it in the web interface.
+
+The tool does not touch other workflows, such as the owner workflows of the consume folders.
+
+`apply` does not create the group `paperless-gpt` or the tag `Retitle`. A new filter uses the tag `Retitle` that a superuser owns. A workflow that already filters on a tag with this name keeps it.
+
+`apply` blocks a workflow in these cases:
+
+- The group or the tag is missing.
+- The superusers own more than one tag `Retitle`, or the workflow filters on more than one.
+- A workflow in Paperless has the same name in another case.
+- For `Allow paperless-gpt`, the group `paperless-gpt` has a user that the local file does not expect.
+- For `Allow paperless-gpt`, a listed member is not in Paperless.
+
+The last two cases exist because the workflow gives the group access to each new document. The tool cannot take that access back.
+
 ### Documents with no owner
 
 Each member can view, change and delete a document with no owner. When a member empties the trash, Paperless deletes such documents for good. A member can also take such a document and make it private. A deleted user leaves their documents with no owner. A saved view with no owner also lets each member change and delete it.
@@ -165,7 +192,10 @@ To keep documents from losing their owner:
 ### Set up
 
 1. Install [uv](https://docs.astral.sh/uv/). The script needs Python 3.14, and uv gets it.
-2. Copy [policy/local.example.toml](policy/local.example.toml) to `policy/local.toml`. Write the user names of the members in it. Git ignores this file.
+2. Copy [policy/local.example.toml](policy/local.example.toml) to `policy/local.toml`. Git ignores this file. Write these lists of user names in it:
+   - `members`: the members of `Family`
+   - `superusers`: the superusers that you expect (optional)
+   - `paperless_gpt_members`: the service accounts that belong in `paperless-gpt` (optional)
 3. Make the users in Paperless. The tool does not make users.
 4. Sign in to Paperless as a superuser, and copy the API token from your profile. The tool refuses the token of a user who is not a superuser. Such a user does not see all objects.
 5. Set the address and the token in your shell. The first command waits for you to paste the token, and keeps it out of the shell history.
@@ -182,7 +212,7 @@ Use an `https` address. With `http`, the token crosses the network as plain text
 
 ```sh
 policy/paperless_policy.py          # check: print the differences, and change nothing
-policy/paperless_policy.py apply    # add what is missing
+policy/paperless_policy.py apply    # add what is missing, and correct the workflows
 ```
 
 Run the script by its path, or with `uv run --script`. Do not run it with `python3`. Give `--local FILE` to use another local file.
@@ -222,15 +252,15 @@ A workflow can act on these matches. It can thus give other users access to a pr
 
 Do these steps first:
 
-1. Give each document and saved view an owner. The tool does not report those with no owner.
-2. Look in the trash for documents with no owner. Restore each one, set its owner and delete it again. Or delete it for good as the superuser.
+1. Give each document and saved view an owner. `check` reports the documents with no owner, but not the saved views.
+2. Also do this for each document that `check` reports in the trash. Restore it, set its owner and delete it again. Or delete it for good as the superuser.
 3. Review each change grant on a document or saved view, and each workflow that assigns one. `apply` makes these grants work, and `check` does not report them.
 
 Run `check`, and review each object that it lists. Look at its matching rule, both for what it matches and for what it shows. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
 
 ### What `apply` does not change
 
-The tool only adds access. It never deletes an object, removes a grant or changes an owner.
+The tool only adds access, with one exception. When it corrects a workflow, it replaces the triggers and actions. It never deletes an object that you can see in the web interface, removes a grant or changes an owner.
 
 `check` also reports a permission or a member of `Family` that the policy does not list. `apply` leaves it. Remove it in Paperless, or add it to the policy.
 
@@ -242,12 +272,21 @@ In these cases, `apply` does not do some fixes, and says that they are blocked:
 - With a listed member who is a superuser, it shares no object, because that member could use the account for daily work.
 - With a listed member who is not in Paperless, it shares no object, because the name can be a wrong spelling.
 
+[Workflows](#workflows) lists the cases that block a workflow.
+
 `check` also reports these objects, and `apply` leaves them. Correct them in Paperless:
 
 - a tag, correspondent or document type with no owner, which each member can change
 - an object of a superuser that `Family` can change
 - an inbox tag that `Family` can view, which goes on the new documents of each member
 - a shared tag below a tag that the policy does not share
+
+`check` reports this access too:
+
+- a document with no owner, also in the trash
+- a superuser that `superusers` does not list, or that is a listed member
+- a user in `paperless-gpt` that `paperless_gpt_members` does not list, or that is a listed member
+- a group other than `Family` and `paperless-gpt`
 
 `check` does not report a change grant to one user or to another group.
 
@@ -256,6 +295,7 @@ These limits apply:
 - `apply` sends a full list to Paperless, such as the groups of a user. A change that someone makes to that list at the same time can be lost.
 - The tool does not see the accounts `consumer` and `AnonymousUser`, because Paperless does not list them.
 - The tool does not check the permissions that a user holds directly or through another group.
+- `check` reads the whole trash with the text of each document. A very large trash can take more than 10 minutes, and then the tool stops.
 
 ## Development
 
@@ -275,9 +315,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check and the output.
+The same suite also runs the policy tool against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 
