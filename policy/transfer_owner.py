@@ -39,8 +39,10 @@ from worksheet import (
 
 HELP = """Change the owner of tags, correspondents and document types, from a worksheet.
 
-`worksheet FILE` writes one row for each object. It only reads Paperless. Write `yes` or `no` in
-the `publish` column of each row. The file can hold private text, so do not commit it.
+`worksheet FILE --owner USER` writes one row for each object. It only reads Paperless. It proposes
+`yes` for the objects of USER, of each `--from` user and with no owner, and leaves the others
+blank. Write `yes` or `no` in the `publish` column of each row. The file can hold private text, so
+do not commit it.
 
 `apply FILE --owner USER` makes USER the owner of each `yes` row, and keeps each grant. USER must
 be a superuser. It changes nothing when one row is wrong. Run it again after a failed run.
@@ -63,15 +65,24 @@ def read_users(client: Client) -> list[dict[str, Any]]:
     return client.get_all("/api/users/", {"id": int, "username": str, "is_superuser": bool})
 
 
-def write_worksheet(client: Client, path: Path) -> int:
+def superuser_id(users: list[dict[str, Any]], name: str) -> int:
+    for user in users:
+        if user["username"] == name and user["is_superuser"]:
+            return int(user["id"])
+    raise ToolError(f"{name} is not a superuser of Paperless")
+
+
+def write_worksheet(client: Client, path: Path, owner: str, sources: list[str]) -> int:
     users = read_users(client)
     names = {user["id"]: user["username"] for user in users}
-    superusers = {user["id"] for user in users if user["is_superuser"]}
+    ids = {name: identity for identity, name in names.items()}
+    if unknown := [name for name in sources if name not in ids]:
+        raise ToolError(f"Paperless has no user {unknown[0]}")
+    proposed = {superuser_id(users, owner), *(ids[name] for name in sources)}
     groups = client.get_all("/api/groups/", {"id": int, "name": str})
     group_names = {group["id"]: group["name"] for group in groups}
     rows = [
-        make_row(kind.api, item, names, group_names)
-        | {"publish": default_publish(item, superusers)}
+        make_row(kind.api, item, names, group_names) | {"publish": default_publish(item, proposed)}
         for kind in EDITED
         for item in read_kind(client, kind)
     ]
@@ -124,9 +135,7 @@ def read_found(client: Client, users: list[dict[str, Any]]) -> dict[Key, Found]:
 def transfer(client: Client, path: Path, owner: str, dry_run: bool) -> int:
     rows = read_rows(path)
     users = read_users(client)
-    target = next((u["id"] for u in users if u["username"] == owner and u["is_superuser"]), None)
-    if target is None:
-        raise ToolError(f"{owner} is not a superuser of Paperless")
+    target = superuser_id(users, owner)
     found = read_found(client, users)
     problems = check_rows(rows, found, target, owner)
     if problems:
@@ -167,7 +176,7 @@ def run(args: argparse.Namespace) -> int:
     require_superuser(client)
     if args.command == "apply":
         return transfer(client, args.file, args.owner, args.dry_run)
-    return write_worksheet(client, args.file)
+    return write_worksheet(client, args.file, args.owner, args.sources)
 
 
 def main(argv: list[str]) -> int:
@@ -175,7 +184,17 @@ def main(argv: list[str]) -> int:
         description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("worksheet", help="write a new worksheet").add_argument("file", type=Path)
+    sheet = commands.add_parser("worksheet", help="write a new worksheet")
+    sheet.add_argument("file", type=Path)
+    sheet.add_argument("--owner", required=True, help="the superuser who is to get the objects")
+    sheet.add_argument(
+        "--from",
+        dest="sources",
+        action="append",
+        default=[],
+        metavar="USER",
+        help="propose `yes` for the objects of this user too (you can repeat it)",
+    )
     apply = commands.add_parser("apply", help="change the owners that a worksheet names")
     apply.add_argument("file", type=Path)
     apply.add_argument("--owner", required=True, help="the superuser who gets the objects")

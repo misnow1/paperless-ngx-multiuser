@@ -239,7 +239,7 @@ Publish each parent of a nested tag too. Paperless puts the parents of a tag on 
 [policy/transfer_owner.py](policy/transfer_owner.py) changes the owner of many objects from a CSV file. The script imports [policy/worksheet.py](policy/worksheet.py) and the files of the [policy tool](#access-policy), so keep them in one folder. Do steps 1, 4 and 5 of [Set up](#set-up).
 
 ```sh
-policy/transfer_owner.py worksheet /path/outside/the/repo/objects.csv
+policy/transfer_owner.py worksheet /path/outside/the/repo/objects.csv --owner admin-user --from first-user
 policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user --dry-run
 policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user
 ```
@@ -249,7 +249,7 @@ policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-
 3. Run the owner script with `apply --dry-run`, read each warning, and then run `apply` without `--dry-run`. It makes the superuser the owner of each `yes` row, and keeps each grant.
 4. Run the policy tool with `apply`, as in [Publish an object](#publish-an-object). Then delete the CSV file, because it holds names and matching rules.
 
-The worksheet proposes `yes` for an object of a superuser or with no owner, and `no` for an inbox tag. It leaves the other rows blank. A row that you remove from the file keeps its owner.
+The worksheet proposes `yes` for an object of the new owner, of a `--from` user or with no owner. It proposes `no` for an inbox tag. It leaves the other rows blank, also those of another superuser. Repeat `--from` for more than one user. A row that you remove from the file keeps its owner.
 
 The policy tool shares each object of each superuser, not only of the new one. An object that you keep private must thus belong to a user who is not a superuser when you run the policy tool. `transfer_owner.py apply` prints a warning for each object that a superuser keeps without a `yes`. Take away the superuser rights of that user, or give the object another owner, before you run the policy tool.
 

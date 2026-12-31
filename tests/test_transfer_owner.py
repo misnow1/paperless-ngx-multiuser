@@ -38,6 +38,10 @@ def run(url: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def worksheet(server: Server, sheet: Path, *more: str) -> subprocess.CompletedProcess[str]:
+    return run(server.url, "worksheet", str(sheet), "--owner", "admin", *more)
+
+
 def item(identity: int, name: str, owner: int | None, **fields: object) -> dict[str, object]:
     """Return a tag as a list of objects gives it, with a matching rule."""
     rule: dict[str, object] = {"match": "", "matching_algorithm": 0}
@@ -65,9 +69,11 @@ def test_the_worksheet_lists_each_object_with_a_default(tmp_path: Path) -> None:
             item(3, "of alice", 2),
             item(4, "no owner", None),
             item(5, "=1+1", 1, parent=1),
+            item(6, "of root", 3),
         )
+        server.replies["/api/users/?page=1"] = page(ADMIN, ALICE, user(3, "root", superuser=True))
 
-        result = run(server.url, "worksheet", str(sheet))
+        result = worksheet(server, sheet)
 
     assert result.returncode == 0, result.stderr
     assert set(server.methods) == {"GET"}
@@ -80,6 +86,8 @@ def test_the_worksheet_lists_each_object_with_a_default(tmp_path: Path) -> None:
         ("3", "alice", ""),
         ("4", "", "yes"),
         ("5", "admin", "yes"),
+        # Another superuser can have private objects, so no default publishes them.
+        ("6", "root", ""),
     ]
     assert (rows[0]["match"], rows[0]["matching_algorithm"]) == ("account 42", "3")
     # A spreadsheet must not read a name as a formula.
@@ -92,7 +100,7 @@ def test_the_worksheet_does_not_replace_a_file(tmp_path: Path) -> None:
     with serve() as server:
         serve_tags(server)
 
-        result = run(server.url, "worksheet", str(sheet))
+        result = worksheet(server, sheet)
 
     assert result.returncode == 2, result.stdout
     assert "already exists" in result.stderr
@@ -101,7 +109,7 @@ def test_the_worksheet_does_not_replace_a_file(tmp_path: Path) -> None:
 
 def make_sheet(server: Server, sheet: Path, decisions: dict[str, str]) -> None:
     """Write a worksheet of what the server has, then decide, by the ID of each object."""
-    assert run(server.url, "worksheet", str(sheet)).returncode == 0
+    assert worksheet(server, sheet).returncode == 0
     edit_sheet(sheet, {key: {"publish": value} for key, value in decisions.items()})
 
 
@@ -340,7 +348,7 @@ def test_apply_reads_a_file_that_a_spreadsheet_saved_with_a_mark(tmp_path: Path)
     with serve() as server:
         serve_tags(server, item(1, "Bücher", 2))
         server.replies[BULK] = OK
-        assert run(server.url, "worksheet", str(sheet)).returncode == 0
+        assert worksheet(server, sheet).returncode == 0
         # The worksheet starts with a mark, so a spreadsheet reads it as UTF-8.
         assert sheet.read_bytes().startswith(b"\xef\xbb\xbf")
         # A spreadsheet keeps the mark when it saves the file.
@@ -404,3 +412,36 @@ def test_a_run_again_after_a_refused_second_call_finishes(tmp_path: Path) -> Non
     assert again.returncode == 0, again.stdout + again.stderr
     assert server.bodies[-1] == owner_body("correspondents", 4)
     assert len(server.bodies) == 3
+
+
+def test_the_worksheet_proposes_yes_for_the_users_that_it_is_from(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "a", 2), item(2, "b", 2, is_inbox_tag=True), item(3, "c", 3))
+        server.replies["/api/users/?page=1"] = page(ADMIN, ALICE, user(3, "bob"))
+
+        result = worksheet(server, sheet, "--from", "alice")
+
+    assert result.returncode == 0, result.stderr
+    assert [x["publish"] for x in read_rows(sheet)] == ["yes", "no", ""]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("--owner", "alice"), "alice is not a superuser"),
+        (("--owner", "admin", "--from", "nobody"), "Paperless has no user nobody"),
+    ],
+)
+def test_the_worksheet_refuses_a_wrong_user(
+    tmp_path: Path, arguments: tuple[str, ...], message: str
+) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server)
+
+        result = run(server.url, "worksheet", str(sheet), *arguments)
+
+    assert result.returncode == 2, result.stdout
+    assert message in result.stderr
+    assert not sheet.exists()

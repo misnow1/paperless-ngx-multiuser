@@ -51,7 +51,7 @@ def test_apply_changes_the_owner_and_keeps_each_grant(family: Family, tmp_path: 
         family.api.change(kind, identity, owner=member, set_permissions=grants)
     before = [family.api.get_object(kind, identity) for kind, identity in made]
     sheet = tmp_path / "sheet.csv"
-    written = run(family, "worksheet", str(sheet))
+    written = run(family, "worksheet", str(sheet), "--owner", "admin")
     assert written.returncode == 0, written.stderr
     keep_only(sheet, {(kind, str(identity)) for kind, identity in made})
 

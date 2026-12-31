@@ -22,13 +22,16 @@ def cell(value: object) -> str:
     return f"'{text}" if text.startswith(FORMULA_STARTS) else text
 
 
-def default_publish(item: dict[str, Any], superusers: set[int]) -> str:
-    """Return the decision that a new worksheet proposes. A blank one needs a person."""
+def default_publish(item: dict[str, Any], sources: set[int]) -> str:
+    """Return the decision that a new worksheet proposes. A blank one needs a person.
+
+    `sources` has the new owner, and each user whose objects the person means to publish.
+    """
     if item.get("is_inbox_tag"):
         return "no"
-    if item["owner"] is None or item["owner"] in superusers:
+    if item["owner"] is None or item["owner"] in sources:
         return "yes"
-    # Publishing takes the object from its owner, so no default does that.
+    # Publishing takes the object from its owner and cannot be undone, so a person decides.
     return ""
 
 
