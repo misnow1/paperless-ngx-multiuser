@@ -255,11 +255,13 @@ The policy tool shares each object of each superuser, not only of the new one. A
 
 `transfer_owner.py apply` changes nothing, and lists each problem, in these cases:
 
-- An inbox tag has no owner. Give it one in Paperless first.
+- An inbox tag has no owner. Give it one in Paperless, and remove its row.
 - A decision is blank, or a name, matching rule, parent, inbox setting or owner changed in Paperless since the worksheet.
 - A `yes` row is an inbox tag, or a tag below a tag that stays private.
 - A `no` row has no owner, or the new owner already owns it.
 - The new owner would own two objects of one kind with the same name, also in another case or with other accents.
+
+The script does not know each rule that MariaDB compares names with. If Paperless refuses a change, look for two names that differ only in special characters, and rename one.
 
 After a failed run, run `transfer_owner.py apply` again with the same file. The exit status is 0 when it ran, 1 when it refused the file and 2 when it cannot run.
 
@@ -385,9 +387,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The same suite also runs the policy tool and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
+The same suite also runs the policy tool, the owner script and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. It changes owners from a worksheet, and checks that each grant stays. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 

@@ -34,6 +34,7 @@ from worksheet import (
     check_rows,
     default_publish,
     make_row,
+    ownerless_inbox,
     warnings,
 )
 
@@ -41,8 +42,8 @@ HELP = """Change the owner of tags, correspondents and document types, from a wo
 
 `worksheet FILE --owner USER` writes one row for each object. It only reads Paperless. It proposes
 `yes` for the objects of USER, of each `--from` user and with no owner, and leaves the others
-blank. Write `yes` or `no` in the `publish` column of each row. The file can hold private text, so
-do not commit it.
+blank. It proposes `no` for each inbox tag. Write `yes` or `no` in the `publish` column of each
+row. The file can hold private text, so do not commit it.
 
 `apply FILE --owner USER` makes USER the owner of each `yes` row, and keeps each grant. USER must
 be a superuser. It changes nothing when one row is wrong. Run it again after a failed run.
@@ -99,6 +100,8 @@ def write_worksheet(client: Client, path: Path, owner: str, sources: list[str]) 
         writer.writeheader()
         writer.writerows(rows)
     print(f"wrote {len(rows)} rows to {path}")
+    for notice in ownerless_inbox(read_found(client, users)):
+        print(notice)
     return 0
 
 

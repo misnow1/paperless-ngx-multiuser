@@ -107,7 +107,7 @@ def check_rows(
     return [
         *problems,
         *check_parents(found, decided, published),
-        *check_names(found, published, target_name),
+        *check_names(found, published, target, target_name),
     ]
 
 
@@ -130,7 +130,7 @@ def check_decision(found: Found, publish: str, target: int, target_name: str) ->
     inbox = bool(found.item.get("is_inbox_tag"))
     if inbox and owner is None:
         # Neither decision works: it must stay private, and no user keeps it.
-        fix = "Give it an owner in Paperless, then write a new worksheet"
+        fix = "Give it an owner in Paperless, then remove this row"
         return [f"{label} is an inbox tag with no owner. {fix}"]
     if publish not in ("yes", "no"):
         return [f"{label}: publish must be yes or no"]
@@ -174,27 +174,52 @@ def check_parents(
     return problems
 
 
+# Letters that MariaDB takes as other letters, and that Unicode does not split.
+LETTERS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe"})
+
+
 def fold(name: str) -> str:
-    """Return a name as MariaDB compares it: no case, no accent and no last space."""
-    letters = unicodedata.normalize("NFKD", name)
-    return "".join(x for x in letters if not unicodedata.combining(x)).casefold().rstrip(" ")
+    """Return a name about as MariaDB compares it: no case, no accent and no last space.
 
-
-def check_names(found: dict[Key, Found], published: set[Key], target_name: str) -> list[str]:
-    """Return each name that two published objects of one kind have.
-
-    Paperless lets one user own only one object of a kind with a name.
+    It does not know each rule of the collation. Paperless refuses the change for a pair
+    that this misses.
     """
-    names: set[tuple[str, str]] = set()
+    letters = unicodedata.normalize("NFKD", name).casefold()
+    kept = "".join(
+        x for x in letters if not unicodedata.combining(x) and unicodedata.category(x) != "Cf"
+    )
+    return kept.translate(LETTERS).rstrip(" ")
+
+
+def check_names(
+    found: dict[Key, Found], published: set[Key], target: int, target_name: str
+) -> list[str]:
+    """Return each name that the run would give the target twice for one kind of object.
+
+    Paperless lets one user own only one object of a kind with a name. Two objects that the
+    target has already are no conflict, also when `fold` takes their names as one.
+    """
+    # For each name, whether an object with it changes owner.
+    names: dict[tuple[str, str], bool] = {}
     problems = []
     for key in sorted(published):
-        name = found[key].item["name"]
-        folded = (key[0], fold(name))
-        if folded in names:
+        item = found[key].item
+        folded = (key[0], fold(item["name"]))
+        changes_owner = item["owner"] != target
+        if folded in names and (changes_owner or names[folded]):
             kind = key[0].replace("_", " ")
-            problems.append(f"{target_name} would own two {kind} with the name {name!r}")
-        names.add(folded)
+            problems.append(f"{target_name} would own two {kind} with the name {item['name']!r}")
+        names[folded] = changes_owner or names.get(folded, False)
     return problems
+
+
+def ownerless_inbox(found: dict[Key, Found]) -> list[str]:
+    """Name each tag that `apply` refuses until a person gives it an owner."""
+    return [
+        f"{item.label} is an inbox tag with no owner. Give it one in Paperless, and remove its row"
+        for item in found.values()
+        if item.item.get("is_inbox_tag") and item.item["owner"] is None
+    ]
 
 
 def warnings(

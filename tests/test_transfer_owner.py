@@ -157,7 +157,8 @@ Tags = list[dict[str, object]]
         (
             [item(1, "todo", None, is_inbox_tag=True)],
             {"1": "no"},
-            "tag 1 'todo' is an inbox tag with no owner. Give it an owner in Paperless",
+            "tag 1 'todo' is an inbox tag with no owner. Give it an owner in Paperless, "
+            "then remove this row",
         ),
     ],
 )
@@ -341,6 +342,41 @@ def test_the_worksheet_names_each_grant(tmp_path: Path) -> None:
 
     text = "view: user alice; view: group Family; change: group Family"
     assert read_rows(sheet)[0]["grants"] == text
+
+
+@pytest.mark.parametrize(
+    ("owners", "decisions", "status"),
+    [
+        # Two objects that the new owner has already cannot conflict after the run.
+        ((1, 1), {}, 0),
+        ((1, 2), {"2": "yes"}, 1),
+    ],
+)
+def test_apply_compares_names_only_for_an_object_that_changes_owner(
+    tmp_path: Path, owners: tuple[int, int], decisions: dict[str, str], status: int
+) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        # MariaDB takes these two names as one, and has no other letter for the first.
+        serve_tags(server, item(1, "Łódź", owners[0]), item(2, "lodz\u00ad", owners[1]))
+        server.replies[BULK] = OK
+        make_sheet(server, sheet, decisions)
+
+        result = apply(server, sheet)
+
+    assert result.returncode == status, result.stdout + result.stderr
+    assert server.bodies == []
+
+
+def test_the_worksheet_names_an_inbox_tag_with_no_owner(tmp_path: Path) -> None:
+    sheet = tmp_path / "sheet.csv"
+    with serve() as server:
+        serve_tags(server, item(1, "todo", None, is_inbox_tag=True))
+
+        result = worksheet(server, sheet)
+
+    assert result.returncode == 0, result.stderr
+    assert "tag 1 'todo' is an inbox tag with no owner" in result.stdout
 
 
 def test_apply_reads_a_file_that_a_spreadsheet_saved_with_a_mark(tmp_path: Path) -> None:
