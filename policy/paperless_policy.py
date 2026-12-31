@@ -8,7 +8,7 @@
 The tool only adds access, with one exception: it replaces the triggers and actions of a
 workflow of the policy that differs. It never removes a grant or changes an owner.
 It shares, view only, the tags, correspondents and document types that a superuser owns,
-except inbox tags.
+except inbox tags, with `Family` and with `paperless-gpt`.
 
 It reads the URL and the token from PAPERLESS_URL and PAPERLESS_TOKEN. The token must be from a
 superuser.
@@ -75,6 +75,9 @@ PERMISSIONS = frozenset(
     # A member needs these three to save their own settings in the web interface.
     + [f"{action}_uisettings" for action in ("view", "add", "change")]
 )
+
+# The group that each share fix gives the objects to.
+SHARED_WITH = {"share": GROUP, "gpt-share": GPT_GROUP}
 
 EXIT_CLEAN = 0
 # Why `apply` must not add access to the group.
@@ -204,13 +207,17 @@ def superusers(state: State) -> set[int]:
     return {user["id"] for user in state.users if user["is_superuser"]}
 
 
-def family_can(state: State, item: dict[str, Any], action: str) -> bool:
+def find_group(state: State, name: str) -> dict[str, Any] | None:
+    return next((g for g in state.groups if g["name"] == name), None)
+
+
+def group_can(group: dict[str, Any] | None, item: dict[str, Any], action: str) -> bool:
     """Say whether the group has a grant on the object."""
-    return state.group is not None and state.group["id"] in item["permissions"][action]["groups"]
+    return group is not None and group["id"] in item["permissions"][action]["groups"]
 
 
-def unshared(state: State, kind: Kind) -> list[dict[str, Any]]:
-    """Return each object that the policy shares and that the group cannot view.
+def unshared(state: State, kind: Kind, group: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Return each object that the policy shares and that one group cannot view.
 
     An inbox tag goes on each new document of a user who can view it, so it stays private.
     """
@@ -218,12 +225,12 @@ def unshared(state: State, kind: Kind) -> list[dict[str, Any]]:
     return [
         item
         for item in state.objects[kind.api]
-        if is_shared_by_policy(item, owners) and not family_can(state, item, "view")
+        if is_shared_by_policy(item, owners) and not group_can(group, item, "view")
     ]
 
 
 def is_shared_by_policy(item: dict[str, Any], owners: set[int]) -> bool:
-    """Say whether the group gets this object. `owners` has the ID of each superuser."""
+    """Say whether a group gets this object. `owners` has the ID of each superuser."""
     return item["owner"] in owners and not item.get("is_inbox_tag")
 
 
@@ -233,10 +240,11 @@ class Difference:
 
     text: str
     # "group" creates the group, "permissions" adds to it and "member" adds a user to it.
-    # "share" gives the group the objects of one kind. "workflow" creates or corrects a workflow.
+    # "share" gives the group the objects of one kind, and "gpt-share" gives them to
+    # `paperless-gpt`. "workflow" creates or corrects a workflow.
     # None means that only a person can fix it.
-    fix: Literal["group", "permissions", "member", "share", "workflow"] | None = None
-    # The user name for "member", the API name of the kind for "share" and the workflow name.
+    fix: Literal["group", "permissions", "member", "share", "gpt-share", "workflow"] | None = None
+    # The user name for "member", the API name of the kind for a share and the workflow name.
     target: str | None = None
     # Why `apply` must not do the fix now.
     blocked: str | None = None
@@ -257,6 +265,7 @@ def compare(state: State, local: Local) -> list[Difference]:
         *(Difference(f"group {GROUP} has the extra permission {p}") for p in extra_permissions),
         *(Difference(f"group {GROUP} has the extra member {m}") for m in extra_members),
         *compare_objects(state, members, extra_members),
+        *compare_gpt_objects(state, local, extra_members),
         *compare_workflows(state, local),
         *map(Difference, report_access(state, local)),
     ]
@@ -349,7 +358,8 @@ def report_access(state: State, local: Local) -> list[str]:
 
 def unexpected_gpt_users(state: State, local: Local) -> list[str]:
     """Return each user in `paperless-gpt` who is not a listed service account, or is a member."""
-    identity = next((g["id"] for g in state.groups if g["name"] == GPT_GROUP), None)
+    group = find_group(state, GPT_GROUP)
+    identity = group["id"] if group else None
     service_accounts = set(local.paperless_gpt_members) - set(local.members)
     inside = [user["username"] for user in state.users if identity in user["groups"]]
     return [name for name in inside if name not in service_accounts]
@@ -364,11 +374,36 @@ def compare_objects(state: State, members: list[str], extra_members: list[str]) 
             Difference(
                 f"{describe(kind, item)} is not shared with {GROUP}", "share", kind.api, blocked
             )
-            for item in unshared(state, kind)
+            for item in unshared(state, kind, state.group)
         )
         for item in state.objects[kind.api]:
             differences += map(Difference, report_object(state, kind, item, owners))
     return [*differences, *map(Difference, report_parents(state))]
+
+
+def compare_gpt_objects(state: State, local: Local, extra_members: list[str]) -> list[Difference]:
+    """Return each shared object that `paperless-gpt` cannot view.
+
+    The service account finds documents by their tags. With no group, the workflow check reports it.
+    """
+    group = find_group(state, GPT_GROUP)
+    if group is None:
+        return []
+    # The grants wait for the same things as those to `Family`, so that one reviewed list of members
+    # decides when the tool shares.
+    blocked = block_sharing(state, local.members, extra_members)
+    if blocked == EXTRA_MEMBER:
+        # Each line names `paperless-gpt`, so name the group that has the extra member.
+        blocked = f"{GROUP} has an extra member"
+    if unexpected_gpt_users(state, local):
+        blocked = f"{GPT_GROUP} has an unexpected user"
+    return [
+        Difference(
+            f"{describe(kind, item)} is not shared with {GPT_GROUP}", "gpt-share", kind.api, blocked
+        )
+        for kind in EDITED
+        for item in unshared(state, kind, group)
+    ]
 
 
 def block_sharing(state: State, members: list[str], extra_members: list[str]) -> str | None:
@@ -393,10 +428,10 @@ def report_object(state: State, kind: Kind, item: dict[str, Any], owners: set[in
     # Each member can change an object with no owner.
     if item["owner"] is None:
         found.append(f"{describe(kind, item)} has no owner")
-    elif item["owner"] in owners and family_can(state, item, "change"):
+    elif item["owner"] in owners and group_can(state.group, item, "change"):
         found.append(f"{GROUP} can change {describe(kind, item)}")
     # An inbox tag goes on each new document of a user who can view it.
-    if item.get("is_inbox_tag") and family_can(state, item, "view"):
+    if item.get("is_inbox_tag") and group_can(state.group, item, "view"):
         found.append(f"{GROUP} can view the inbox {describe(kind, item)}")
     return found
 
@@ -471,8 +506,10 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
 
     A PATCH replaces a whole list, so it sends the current list with the new entries. The bulk
     endpoint with `merge` only adds grants, and with no `owner` it keeps each owner. One "share"
-    fix shares each unshared object of its kind.
+    or "gpt-share" fix shares each unshared object of its kind with one group.
     """
+    if difference.fix in SHARED_WITH:
+        return share(client, state, SHARED_WITH[difference.fix], difference.target)
     if difference.fix == "group":
         body = {"name": GROUP, "permissions": sorted(PERMISSIONS)}
         client.call("POST", "/api/groups/", body)
@@ -480,8 +517,6 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
     if difference.fix == "workflow":
         return save_workflow(client, state, difference.target)
     assert state.group is not None
-    if difference.fix == "share":
-        return share(client, state, difference.target)
     if difference.fix == "permissions":
         permissions = sorted(PERMISSIONS | set(state.group["permissions"]))
         client.call("PATCH", f"/api/groups/{state.group['id']}/", {"permissions": permissions})
@@ -492,20 +527,21 @@ def apply_fix(client: Client, state: State, difference: Difference) -> str:
     return f"added user {difference.target} to {GROUP}"
 
 
-def share(client: Client, state: State, api: str | None) -> str:
-    """Give the group view on each object of one kind that the policy shares."""
-    assert state.group is not None
+def share(client: Client, state: State, name: str, api: str | None) -> str:
+    """Give a group view on each object of one kind that the policy shares."""
+    group = find_group(state, name)
+    assert group is not None
     kind = next(k for k in EDITED if k.api == api)
-    ids = [item["id"] for item in unshared(state, kind)]
+    ids = [item["id"] for item in unshared(state, kind, group)]
     body = {
         "object_type": kind.api,
         "objects": ids,
         "operation": "set_permissions",
         "merge": True,
-        "permissions": {"view": {"groups": [state.group["id"]]}},
+        "permissions": {"view": {"groups": [group["id"]]}},
     }
     client.call("POST", "/api/bulk_edit_objects/", body)
-    return f"shared {len(ids)} {kind.label}(s) with {GROUP}"
+    return f"shared {len(ids)} {kind.label}(s) with {name}"
 
 
 def apply(client: Client, local: Local) -> list[Difference]:
