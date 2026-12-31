@@ -40,7 +40,7 @@ def named(stack: Stack, name: str) -> dict[str, Any]:
     return next(w for w in stack.api.workflows() if w["name"] == name)
 
 
-def unordered(workflows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def with_sorted_filter_tags(workflows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return workflows to compare, with the tags of each filter in the order of their IDs.
 
     Paperless orders tags by name only, so two tags with one name can come in either order.
@@ -181,10 +181,12 @@ def test_two_matching_tags_block_the_workflow(family: Family, stack: Stack) -> N
 
 def test_two_tags_in_the_filter_block_the_workflow(family: Family, stack: Stack) -> None:
     other = family.add_user(user_permissions=["add_tag", "view_tag"])
+    # Read it first. With two tags of this name, `tag_id` can give either one.
+    first = tag_id(stack)
     second = family.as_member(other).add_object("tags", "Retitle")
     family.made.append(f"/api/tags/{second}/")
     workflow = named(stack, TITLE)
-    trigger = workflow["triggers"][0] | {"filter_has_tags": [tag_id(stack), second]}
+    trigger = workflow["triggers"][0] | {"filter_has_tags": [first, second]}
     stack.api.change("workflows", workflow["id"], triggers=[trigger])
     before = stack.api.workflows()
 
@@ -192,7 +194,7 @@ def test_two_tags_in_the_filter_block_the_workflow(family: Family, stack: Stack)
 
     assert result.returncode == 1, result.stderr
     assert "(blocked: the workflow uses more than one tag 'Retitle')" in result.stdout
-    assert unordered(stack.api.workflows()) == unordered(before)
+    assert with_sorted_filter_tags(stack.api.workflows()) == with_sorted_filter_tags(before)
 
 
 def test_an_old_version_in_the_trash_is_not_reported(
@@ -319,7 +321,7 @@ def test_only_the_order_of_the_filter_tags_is_no_change() -> None:
     def read(*tags: int, enabled: bool = True) -> list[dict[str, Any]]:
         return [{"enabled": enabled, "triggers": [{"filter_has_tags": list(tags)}]}]
 
-    assert unordered(read(2, 1)) == unordered(read(1, 2))
-    assert unordered(read(1, 2)) != unordered(read(1, 3))
-    assert unordered(read(1, 2)) != unordered(read(1))
-    assert unordered(read(1, 2)) != unordered(read(1, 2, enabled=False))
+    assert with_sorted_filter_tags(read(2, 1)) == with_sorted_filter_tags(read(1, 2))
+    assert with_sorted_filter_tags(read(1, 2)) != with_sorted_filter_tags(read(1, 3))
+    assert with_sorted_filter_tags(read(1, 2)) != with_sorted_filter_tags(read(1))
+    assert with_sorted_filter_tags(read(1, 2)) != with_sorted_filter_tags(read(1, 2, enabled=False))
