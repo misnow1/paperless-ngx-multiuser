@@ -9,3 +9,4 @@
 **/passwords.txt
 # The members of the access policy.
 policy/local.toml
+policy/*.csv

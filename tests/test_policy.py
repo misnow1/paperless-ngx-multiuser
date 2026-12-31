@@ -145,6 +145,9 @@ class Server:
     paths: list[str] = field(default_factory=list)
     tokens: list[str | None] = field(default_factory=list)
     methods: list[str] = field(default_factory=list)
+    bodies: list[object] = field(default_factory=list)
+    # Replies that a path gives one time each, before its reply in `replies`.
+    queued: dict[str, list[Reply]] = field(default_factory=dict)
 
 
 @contextmanager
@@ -156,7 +159,11 @@ def serve() -> Iterator[Server]:
             server.methods.append(self.command)
             server.paths.append(self.path)
             server.tokens.append(self.headers.get("Authorization"))
-            status, headers, body = server.replies.get(self.path, (404, {}, b"not found"))
+            if length := int(self.headers.get("Content-Length") or 0):
+                server.bodies.append(json.loads(self.rfile.read(length)))
+            queued = server.queued.get(self.path)
+            reply = queued.pop(0) if queued else server.replies.get(self.path)
+            status, headers, body = reply or (404, {}, b"not found")
             self.send_response(status)
             for name, value in ({"Content-Length": str(len(body))} | headers).items():
                 self.send_header(name, value)

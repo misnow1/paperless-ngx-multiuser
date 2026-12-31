@@ -229,12 +229,43 @@ Run the script by its path, or with `uv run --script`. Do not run it with `pytho
 
 To publish a tag, correspondent or document type, do these steps:
 
-1. In the web interface, make the superuser the owner of the object.
+1. In the web interface, make the superuser the owner of the object. For many objects, use [the owner worksheet](#change-many-owners).
 2. Run `apply`.
 
 Until `apply` runs, the former owner can lose access to the object. After it, the former owner can no longer change it. Paperless refuses the new owner when the superuser already owns an object of that kind with the same name.
 
 Publish each parent of a nested tag too. Paperless puts the parents of a tag on a document, also a parent that the user cannot view. Do not put a shared tag below an inbox tag or below the tag of a member. A member who changes the parent of their own tag also changes the documents of others that have it.
+
+### Change many owners
+
+[policy/transfer_owner.py](policy/transfer_owner.py) changes the owner of many objects from a CSV file. The script imports [policy/worksheet.py](policy/worksheet.py) and the files of the [policy tool](#access-policy), so keep them in one folder. Do steps 1, 4 and 5 of [Set up](#set-up).
+
+```sh
+policy/transfer_owner.py worksheet /path/outside/the/repo/objects.csv --owner admin-user --from first-user
+policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user --dry-run
+policy/transfer_owner.py apply /path/outside/the/repo/objects.csv --owner admin-user
+```
+
+1. Run `worksheet`. It only reads. It writes one row for each tag, correspondent and document type, and only you can read the file.
+2. Write `yes` or `no` in the `publish` column of each row. The other columns are there for your decision. Change only `publish`. In a spreadsheet, import each column as text.
+3. Run the owner script with `apply --dry-run`, read each warning, and then run `apply` without `--dry-run`. It makes the superuser the owner of each `yes` row, and keeps each grant.
+4. Run the policy tool with `apply`, as in [Publish an object](#publish-an-object). Then delete the CSV file, because it holds names and matching rules.
+
+The worksheet proposes `yes` for an object of the new owner, of a `--from` user or with no owner. It proposes `no` for an inbox tag. It leaves the other rows blank, also those of another superuser. Repeat `--from` for more than one user. A row that you remove from the file keeps its owner.
+
+The policy tool shares each object of each superuser, not only of the new one. An object that you keep private must thus belong to a user who is not a superuser when you run the policy tool. `transfer_owner.py apply` prints a warning for each object that a superuser keeps without a `yes`. Take away the superuser rights of that user, or give the object another owner, before you run the policy tool.
+
+`transfer_owner.py apply` changes nothing, and lists each problem, in these cases:
+
+- An inbox tag has no owner. Give it one in Paperless, and remove its row.
+- A decision is blank, or a name, matching rule, parent, inbox setting or owner changed in Paperless since the worksheet.
+- A `yes` row is an inbox tag, or a tag below a tag that stays private.
+- A `no` row has no owner, or the new owner already owns it.
+- The new owner would own two objects of one kind with the same name, also in another case or with other accents.
+
+The script does not know each rule that MariaDB compares names with. If Paperless refuses a change, look for two names that differ only in special characters, and rename one.
+
+After a failed run, run `transfer_owner.py apply` again with the same file. The exit status is 0 when it ran, 1 when it refused the file and 2 when it cannot run.
 
 ### Private inbox tags
 
@@ -348,8 +379,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 | Command | Function |
 |---|---|
 | `make check` | Runs all static checks, which include shellcheck |
-| `make python-test` | Runs the tests of the scripts, the policy tool and the workflow printer inside the Paperless image |
-| `make stack-test` | Tests an import, the policy tool, the workflow printer and the cleanup in a throwaway Paperless stack |
+| `make python-test` | Runs the tests of the scripts, the policy tool, the owner script and the workflow printer inside the Paperless image |
+| `make stack-test` | Tests an import, the policy tool, the owner script, the workflow printer and the cleanup in a throwaway Paperless stack |
 | `make stack-clean NAME=paperless-test-<hex>` | Removes a test stack that a killed run left behind |
 | `make python-audit` | Looks for known vulnerabilities in the locked Python packages |
 | `make gitleaks` | Scans the git history for secrets |
@@ -359,9 +390,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The checks need `make` and [uv](h
 
 There are two test suites. The script tests run `pre-consume.sh` in a throwaway container from [Dockerfile.test](Dockerfile.test). The container uses the Paperless image that production runs, so the scripts meet the same Ghostscript, qpdf, Tesseract and pikepdf. The first run downloads about 1 GB. The tests make their own PDFs and passwords. The coverage report covers only the test code, because the scripts run as separate processes. They do not touch a Paperless stack that runs on the same host.
 
-The same suite also runs the policy tool and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
+The same suite also runs the policy tool, the owner script and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. It changes owners from a worksheet, and checks that each grant stays. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 
