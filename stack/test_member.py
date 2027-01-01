@@ -213,17 +213,17 @@ def test_a_member_can_share_a_link_to_a_document_that_they_can_only_view(
 
     link = household.second.add_share_link(document)
 
+    assert links(household.second) == [link]
+    # The owner cannot delete it, and it stays after the owner takes the view away.
+    assert refused(lambda: household.first.delete(f"/api/share_links/{link}/")) in (403, 404)
+    household.first.change(
+        "documents", document, set_permissions={"view": nobody, "change": nobody}
+    )
+    assert links(household.second) == [link]
     household.second.delete(f"/api/share_links/{link}/")
 
 
-def test_a_member_can_make_see_and_revoke_a_share_link_of_many_documents(
-    household: Household,
-) -> None:
+def test_a_member_cannot_make_a_share_link_of_several_documents(household: Household) -> None:
     documents = [household.upload(household.first)["id"] for _ in range(2)]
 
-    bundle = household.first.add_share_link_bundle(documents)
-
-    assert links(household.first, "share_link_bundles") == [bundle]
-    assert links(household.second, "share_link_bundles") == []
-    household.first.delete(f"/api/share_link_bundles/{bundle}/")
-    assert links(household.first, "share_link_bundles") == []
+    assert refused(lambda: household.first.add_share_link_bundle(documents)) == 403
