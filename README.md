@@ -134,10 +134,13 @@ The policy gives one group, `Family`, these permissions:
 | Tags, correspondents and document types | View, add and change |
 | Documents and saved views | View, add, change and delete |
 | Notes | View, add and delete |
+| Share links, also for several documents | View, add and delete |
 | Custom fields, storage paths, users and groups | View |
 | UI settings | View, add and change |
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
+
+A share link lets anyone with its address read the document, with no sign-in. A member can make one for each document that they can view, also when another user gave them only view. Paperless has no permission that limits this to their own documents. Each member sees and deletes only their own links, and the ones with no owner.
 
 A member needs view on users and groups to give another user access to their own document or tag. With view on users, a member sees each account: its names, email address, groups, permissions and creation date. The member also sees whether it is active, staff or a superuser, and whether two-factor sign-in is on. A member cannot change the account of another user.
 

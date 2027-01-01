@@ -122,6 +122,13 @@ class Api:
         """Make a named object, such as a tag or a mail rule. `kind` is its API name."""
         return int(json.loads(self._call(f"/api/{kind}/", {"name": name} | fields))["id"])
 
+    def add_share_link(self, document: int) -> int:
+        return int(json.loads(self._call("/api/share_links/", {"document": document}))["id"])
+
+    def add_share_link_bundle(self, documents: list[int]) -> int:
+        body = {"document_ids": documents}
+        return int(json.loads(self._call("/api/share_link_bundles/", body))["id"])
+
     def objects(self, kind: str) -> list[dict[str, Any]]:
         content = self._call(f"/api/{kind}/?page_size=1000")
         results: list[dict[str, Any]] = json.loads(content)["results"]
