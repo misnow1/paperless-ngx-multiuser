@@ -66,6 +66,9 @@ OWNED = {
     "document": ("view", "add", "change", "delete"),
     "note": ("view", "add", "delete"),
     "savedview": ("view", "add", "change", "delete"),
+    # A share link has no grant, and nothing on it to change. A link of several documents
+    # stays out, because it still works after someone deletes the documents.
+    "sharelink": ("view", "add", "delete"),
 }
 # The web interface needs the users and groups to give one of them access to an object.
 VIEWED = ("customfield", "storagepath", "user", "group")

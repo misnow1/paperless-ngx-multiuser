@@ -29,6 +29,7 @@ class Household:
     first: Api
     second: Api
     first_id: int
+    second_id: int
 
     def upload(self, member: Api) -> dict[str, Any]:
         """Upload a PDF as a member, and wait for the import."""
@@ -62,6 +63,7 @@ def household(stack: Stack, tmp_path: Path) -> Iterator[Household]:
             family.as_member(first),
             family.as_member(second),
             family.user(first)["id"],
+            family.user(second)["id"],
         )
     finally:
         family.clean_up()
@@ -174,3 +176,54 @@ def test_a_member_can_destroy_a_document_with_no_owner(household: Household) -> 
     assert identity in household.family.api.trash()
     other.empty_trash([identity])
     assert identity not in household.family.api.trash()
+
+
+def links(member: Api, kind: str = "share_links") -> list[int]:
+    return [link["id"] for link in member.objects(kind)]
+
+
+def test_a_member_can_make_see_and_revoke_a_share_link(household: Household) -> None:
+    document = household.upload(household.first)["id"]
+
+    link = household.first.add_share_link(document)
+
+    assert links(household.first) == [link]
+    assert links(household.second) == []
+    assert refused(lambda: household.second.delete(f"/api/share_links/{link}/")) in (403, 404)
+    household.first.delete(f"/api/share_links/{link}/")
+    assert links(household.first) == []
+
+
+def test_a_member_cannot_share_a_link_to_a_document_that_they_cannot_view(
+    household: Household,
+) -> None:
+    document = household.upload(household.first)["id"]
+
+    assert refused(lambda: household.second.add_share_link(document)) == 403
+
+
+def test_a_member_can_share_a_link_to_a_document_that_they_can_only_view(
+    household: Household,
+) -> None:
+    # Paperless has no permission that stops this. The README says so.
+    document = household.upload(household.first)["id"]
+    nobody: dict[str, list[int]] = {"users": [], "groups": []}
+    view = {"users": [household.second_id], "groups": []}
+    household.first.change("documents", document, set_permissions={"view": view, "change": nobody})
+
+    link = household.second.add_share_link(document)
+
+    assert links(household.second) == [link]
+    # The owner cannot delete it, and it stays after the owner takes the view away.
+    assert refused(lambda: household.first.delete(f"/api/share_links/{link}/")) in (403, 404)
+    household.first.change(
+        "documents", document, set_permissions={"view": nobody, "change": nobody}
+    )
+    assert links(household.second) == [link]
+    household.second.delete(f"/api/share_links/{link}/")
+
+
+def test_a_member_cannot_make_a_share_link_of_several_documents(household: Household) -> None:
+    documents = [household.upload(household.first)["id"] for _ in range(2)]
+
+    assert refused(lambda: household.first.add_share_link_bundle(documents)) == 403

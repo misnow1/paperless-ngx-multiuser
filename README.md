@@ -134,10 +134,21 @@ The policy gives one group, `Family`, these permissions:
 | Tags, correspondents and document types | View, add and change |
 | Documents and saved views | View, add, change and delete |
 | Notes | View, add and delete |
+| Share links of one document | View, add and delete |
 | Custom fields, storage paths, users and groups | View |
 | UI settings | View, add and change |
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
+
+A share link lets anyone with its address read the document, with no sign-in. A member can make one for each document that they can view, also when another user gave them only view. Paperless has no permission that limits this to their own documents.
+
+- A link still works after you take away the access of the member who made it, or give the document another owner. Set an expiry date on each link.
+- Only the member who made a link, or a superuser, can delete it. A member who can change a document also sees the links to it that others made.
+- A link stops while its document is in the trash, and works again after a restore.
+- Each member sees and can delete a link with no owner, and it can open a private document. Before you delete a user, delete their share links.
+- A list of share links does not show a link whose document is in the trash. Look again after a restore.
+
+`Family` gets no permission for a link of several documents. Such a link still works after someone deletes its documents.
 
 A member needs view on users and groups to give another user access to their own document or tag. With view on users, a member sees each account: its names, email address, groups, permissions and creation date. The member also sees whether it is active, staff or a superuser, and whether two-factor sign-in is on. A member cannot change the account of another user.
 
@@ -290,6 +301,7 @@ Do these steps first:
 1. Give each document and saved view an owner. `check` reports the documents with no owner, but not the saved views.
 2. Also do this for each document that `check` reports in the trash. Restore it, set its owner and delete it again. Or delete it for good as the superuser.
 3. Review each change grant on a document or saved view, and each workflow that assigns one. `apply` makes these grants work, and `check` does not report them.
+4. As the superuser, delete each share link with no owner. Find them with the owner filter at `/admin/documents/sharelink/`. Each member can see them after `apply`, and `check` does not report them.
 
 Run `check`, and review each object that it lists. Look at its matching rule, both for what it matches and for what it shows. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
 
@@ -394,7 +406,7 @@ There are two test suites. The script tests run `pre-consume.sh` in a throwaway 
 
 The same suite also runs the policy tool, the owner script and the workflow printer against a small server in the test container. These tests cover bad input, bad replies, the superuser check, the workflow comparison, hidden secrets and the output.
 
-The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views and the trash. It also prints the workflows, and checks the names and that no secret shows. It changes owners from a worksheet, and checks that each grant stays. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
+The stack test starts Paperless, MariaDB and Valkey from [stack/compose.yml](stack/compose.yml). It imports an encrypted PDF through the consume folder of a test user. Then it checks the owner and the stored pages. It also checks that an attachment gets the owner of its PDF. It runs the policy tool with `check` and `apply`, also for the two workflows and the access reports. Then it acts as a member, to check what a member can do with documents, notes, saved views, share links and the trash. It also prints the workflows, and checks the names and that no secret shows. It changes owners from a worksheet, and checks that each grant stays. Other tests check the scripts folder, the cleanup and the isolation. The stack uses its own project name, volumes and port, and removes them afterwards.
 
 The files of a stack are in `.stack/` in the clone, so Docker must be able to mount the clone. With Colima, a clone outside the home folder needs its own mount.
 
