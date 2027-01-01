@@ -67,7 +67,8 @@ OWNED = {
     "note": ("view", "add", "delete"),
     "savedview": ("view", "add", "change", "delete"),
 }
-VIEWED = ("customfield", "storagepath", "group")
+# The web interface needs the users and groups to give one of them access to an object.
+VIEWED = ("customfield", "storagepath", "user", "group")
 PERMISSIONS = frozenset(
     [f"{action}_{kind.codename}" for kind in EDITED for action in ("view", "add", "change")]
     + [f"{action}_{codename}" for codename, actions in OWNED.items() for action in actions]

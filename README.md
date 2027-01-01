@@ -134,10 +134,12 @@ The policy gives one group, `Family`, these permissions:
 | Tags, correspondents and document types | View, add and change |
 | Documents and saved views | View, add, change and delete |
 | Notes | View, add and delete |
-| Custom fields, storage paths and groups | View |
+| Custom fields, storage paths, users and groups | View |
 | UI settings | View, add and change |
 
 A member needs the permissions on UI settings and groups to save their own settings in the web interface. These permissions are on kinds of objects. They do not show a member the private documents of another user.
+
+A member needs view on users and groups to give another user access to their own document or tag. With view on users, a member sees each account: its names, email address, groups, permissions and creation date. The member also sees whether it is active, staff or a superuser, and whether two-factor sign-in is on. A member cannot change the account of another user.
 
 Paperless limits each action on a document or saved view to these:
 

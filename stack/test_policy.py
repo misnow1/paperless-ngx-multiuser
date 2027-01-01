@@ -47,6 +47,7 @@ PERMISSIONS = sorted(
         "view_storagepath",
         "view_tag",
         "view_uisettings",
+        "view_user",
     ]
 )
 # The kinds of objects that the policy shares: the name in the API, and the name in the output.
@@ -261,6 +262,23 @@ def test_a_member_can_save_their_settings_and_list_the_groups(family: Family) ->
     member.save_ui_settings({"permissions": {"default_view_groups": []}})
 
     assert "Family" in [group["name"] for group in member.groups()]
+
+
+def test_a_member_can_give_another_member_access_to_their_own_tag(family: Family) -> None:
+    name, other = family.add_user(), family.add_user()
+    family.list_members(name, other)
+    assert family.run("apply").returncode == 0
+    member = family.as_member(name)
+
+    # The web interface lists the users to offer them in the permission fields.
+    other_id = next(user["id"] for user in member.users() if user["username"] == other)
+    tag = member.add_object("tags", f"mine-{secrets.token_hex(4)}")
+    family.made.append(f"/api/tags/{tag}/")
+    nobody: dict[str, list[int]] = {"users": [], "groups": []}
+    view = {"users": [other_id], "groups": []}
+    member.change("tags", tag, set_permissions={"view": view, "change": nobody})
+
+    assert grants(family.api.get_object("tags", tag), "view") == ({other_id}, set())
 
 
 def grants(found: dict[str, Any], action: str) -> tuple[set[int], set[int]]:
