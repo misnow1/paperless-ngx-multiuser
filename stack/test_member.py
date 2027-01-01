@@ -29,6 +29,7 @@ class Household:
     first: Api
     second: Api
     first_id: int
+    second_id: int
 
     def upload(self, member: Api) -> dict[str, Any]:
         """Upload a PDF as a member, and wait for the import."""
@@ -62,6 +63,7 @@ def household(stack: Stack, tmp_path: Path) -> Iterator[Household]:
             family.as_member(first),
             family.as_member(second),
             family.user(first)["id"],
+            family.user(second)["id"],
         )
     finally:
         family.clean_up()
@@ -205,10 +207,8 @@ def test_a_member_can_share_a_link_to_a_document_that_they_can_only_view(
 ) -> None:
     # Paperless has no permission that stops this. The README says so.
     document = household.upload(household.first)["id"]
-    members = [household.family.user(name)["id"] for name in household.family.members()]
-    second = next(identity for identity in members if identity != household.first_id)
     nobody: dict[str, list[int]] = {"users": [], "groups": []}
-    view = {"users": [second], "groups": []}
+    view = {"users": [household.second_id], "groups": []}
     household.first.change("documents", document, set_permissions={"view": view, "change": nobody})
 
     link = household.second.add_share_link(document)

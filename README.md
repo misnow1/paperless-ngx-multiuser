@@ -145,7 +145,8 @@ A share link lets anyone with its address read the document, with no sign-in. A 
 - A link still works after you take away the access of the member who made it, or give the document another owner. Set an expiry date on each link.
 - Only the member who made a link, or a superuser, can delete it. A member who can change a document also sees the links to it that others made.
 - A link stops while its document is in the trash, and works again after a restore.
-- Each member sees and can delete a link with no owner, and it can open a private document.
+- Each member sees and can delete a link with no owner, and it can open a private document. Before you delete a user, delete their share links.
+- A list of share links does not show a link whose document is in the trash. Look again after a restore.
 
 `Family` gets no permission for a link of several documents. Such a link still works after someone deletes its documents.
 
@@ -201,7 +202,6 @@ Each member can view, change and delete a document with no owner. When a member 
 To keep documents from losing their owner:
 
 - Before you delete a user, give their documents and saved views to another user. Restore those in the trash first.
-- Before you delete a user, delete their share links too.
 - Make sure that each import path, such as a mail rule, assigns an owner.
 
 ### Set up
@@ -301,7 +301,7 @@ Do these steps first:
 1. Give each document and saved view an owner. `check` reports the documents with no owner, but not the saved views.
 2. Also do this for each document that `check` reports in the trash. Restore it, set its owner and delete it again. Or delete it for good as the superuser.
 3. Review each change grant on a document or saved view, and each workflow that assigns one. `apply` makes these grants work, and `check` does not report them.
-4. As the superuser, delete each share link with no owner. Each member can see it after `apply`, and `check` does not report it.
+4. As the superuser, delete each share link with no owner. Find them with the owner filter at `/admin/documents/sharelink/`. Each member can see them after `apply`, and `check` does not report them.
 
 Run `check`, and review each object that it lists. Look at its matching rule, both for what it matches and for what it shows. Then review each workflow that filters on a tag, correspondent or document type, whatever its action is. Such actions can assign or remove an owner or permissions, send email or call a webhook. A superuser can change a matching rule later, so review again after such a change.
 
