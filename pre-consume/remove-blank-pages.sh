@@ -20,7 +20,9 @@ if [ "$REMOVE" != true ] && [ "$REMOVE" != false ]; then
 fi
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+# The folder for the new file. It is empty until there is a page to remove.
+OUT=
+trap 'rm -rf "$WORK" ${OUT:+"$OUT"}' EXIT
 
 # Print the ink of page $1 for one page box. Fail when Ghostscript cannot measure the page.
 # Ghostscript can exit 0 with no ink for a broken page, and then it prints a notice with "****".
@@ -163,11 +165,16 @@ if [ "$REMOVE" != true ]; then
   exit 0
 fi
 
+# qpdf writes to a short name, because `--replace-input` adds to the name of the input. A long name
+# then exceeds the limit of the file system. The folder is beside the input, so `mv` replaces the
+# file in one step.
+OUT=$(mktemp -d "$(dirname "$IN")/.qpdf-XXXXXXXX")
 status=0
-qpdf "$IN" --replace-input --pages . "$(IFS=,; echo "${kept[*]}")" -- || status=$?
+qpdf "$IN" --pages . "$(IFS=,; echo "${kept[*]}")" -- "$OUT/out.pdf" || status=$?
 if [ "$status" -eq 3 ]; then
   echo >&2 "qpdf reported warnings"
 elif [ "$status" -ne 0 ]; then
   exit "$status"
 fi
+mv -f "$OUT/out.pdf" "$IN"
 echo >&2 "Removed pages: ${blank[*]}"

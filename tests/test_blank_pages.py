@@ -74,6 +74,15 @@ def save_with_duplicate_key(pdf: pikepdf.Pdf, document: Path) -> None:
     document.write_bytes(content.replace(b"trailer <<", b"trailer << /Foo 1 /Foo 2", 1))
 
 
+def stand_in(tmp_path: Path, tool: str, body: str) -> Path:
+    """Make a folder with a shell program that replaces `tool` of the image."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / tool).write_text(f"#!/bin/sh\n{body}")
+    (tools / tool).chmod(0o755)
+    return tools
+
+
 @pytest.mark.parametrize("damage", [wrong_contents, zero_size, broken_image])
 def test_a_page_that_cannot_be_measured_is_kept(
     paperless: Paperless, tmp_path: Path, damage: Callable[[pikepdf.Pdf], None]
@@ -181,16 +190,22 @@ def test_a_qpdf_warning_does_not_fail_the_import(paperless: Paperless, tmp_path:
     assert result.returncode == 0, result.stderr.decode()
     assert page_widths(document) == WITHOUT_MIDDLE
     assert b"qpdf reported warnings" in result.stderr
+    assert list(tmp_path.iterdir()) == [document]
 
 
 def test_a_qpdf_error_fails_the_import(paperless: Paperless, tmp_path: Path) -> None:
     document = tmp_path / "error.pdf"
     save_with_duplicate_key(three_pages(), document)
     before = document.read_bytes()
-    # qpdf cannot rename the input over a directory.
-    (tmp_path / "error.pdf.~qpdf-orig").mkdir()
+    # The stand-in counts the pages, then writes part of the new file and fails.
+    tools = stand_in(
+        tmp_path,
+        "qpdf",
+        '[ "$1" = --show-npages ] && exec /usr/bin/qpdf "$@"\n'
+        'for out; do :; done\necho partial >"$out"\nexit 2\n',
+    )
 
-    result = paperless.pre_consume(document)
+    result = paperless.pre_consume(document, tools=tools)
 
     assert result.returncode != 0
     assert document.read_bytes() == before
@@ -271,12 +286,9 @@ def test_an_unmeasurable_page_stops_each_removal(paperless: Paperless, tmp_path:
 def test_a_failed_check_keeps_the_page_and_says_so(
     paperless: Paperless, tmp_path: Path, tool: str, check: str
 ) -> None:
-    tools = tmp_path / "tools"
-    tools.mkdir()
     # removepassword.py also runs python3, so that stand-in fails only the check, which uses -I.
     python3 = f'[ "$1" = -I ] || exec {IMAGE_PYTHON} "$@"\n' if tool == "python3" else ""
-    (tools / tool).write_text(f"#!/bin/sh\n{python3}exit 1\n")
-    (tools / tool).chmod(0o755)
+    tools = stand_in(tmp_path, tool, f"{python3}exit 1\n")
     document = tmp_path / "unchecked.pdf"
     three_pages().save(document)
 
@@ -337,3 +349,31 @@ def test_only_true_removes_a_page(
     assert b"Would remove pages: 2" in result.stderr
     assert b"Removed pages" not in result.stderr
     assert (b"is not true or false" in result.stderr) is warns
+
+
+# Each name has 255 bytes, the limit of the file system. `ü` has two bytes.
+@pytest.mark.parametrize("name", ["a" * 251 + ".pdf", "ü" * 125 + "a.pdf"], ids=["ascii", "utf-8"])
+def test_a_long_name_has_no_effect(paperless: Paperless, tmp_path: Path, name: str) -> None:
+    document = tmp_path / name
+    three_pages().save(document)
+
+    result = paperless.pre_consume(document)
+
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert page_widths(document) == WITHOUT_MIDDLE
+    assert list(tmp_path.iterdir()) == [document]
+
+
+def test_a_file_that_cannot_be_replaced_fails_the_import(
+    paperless: Paperless, tmp_path: Path
+) -> None:
+    document = tmp_path / "kept.pdf"
+    three_pages().save(document)
+    before = document.read_bytes()
+    tools = stand_in(tmp_path, "mv", "exit 1\n")
+
+    result = paperless.pre_consume(document, tools=tools)
+
+    assert result.returncode != 0
+    assert document.read_bytes() == before
+    assert b"Removed pages" not in result.stderr
