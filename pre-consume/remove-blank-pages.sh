@@ -20,7 +20,7 @@ if [ "$REMOVE" != true ] && [ "$REMOVE" != false ]; then
 fi
 
 WORK=$(mktemp -d)
-# The folder for the new file. It is empty until there is a page to remove.
+# OUT is the folder for the new file. The script makes it only when there is a page to remove.
 OUT=
 trap 'rm -rf "$WORK" ${OUT:+"$OUT"}' EXIT
 

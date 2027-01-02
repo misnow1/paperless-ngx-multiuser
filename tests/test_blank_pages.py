@@ -209,6 +209,7 @@ def test_a_qpdf_error_fails_the_import(paperless: Paperless, tmp_path: Path) -> 
 
     assert result.returncode != 0
     assert document.read_bytes() == before
+    assert set(tmp_path.iterdir()) == {document, tools}
 
 
 def test_a_scanned_line_of_text_is_kept(paperless: Paperless, tmp_path: Path) -> None:
@@ -377,3 +378,4 @@ def test_a_file_that_cannot_be_replaced_fails_the_import(
     assert result.returncode != 0
     assert document.read_bytes() == before
     assert b"Removed pages" not in result.stderr
+    assert set(tmp_path.iterdir()) == {document, tools}
