@@ -84,7 +84,7 @@ A page is blank only when all of these are true:
 
 The script keeps the page when a check fails. It removes no page from a file that has a page it cannot measure. A damaged PDF can thus keep all its blank pages.
 
-The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does, also when the script only logs.
+The script does not change a PDF when it has no page to remove, or when all its pages are blank. A `qpdf` warning does not stop the import. A `qpdf` error does, also when the script only logs. The import also stops when the script cannot replace the file.
 
 The script can still remove a page that has content. Examples are a signature or a small drawing without text, and content in a layer that is off. OCR can also miss text, such as a single character or handwriting. The OCR uses the English model. A blank back side that shows the text of the front can stay.
 
